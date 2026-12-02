@@ -17,41 +17,48 @@ export function main(app) {
   const { labels, ui, views } = app;
   const sendButton = views.button(app, labels.send, "send", "send", "send");
   sendButton.append(ui.html`<span class="send-label">${labels.send}</span>`);
-  const newer = views.button(app, labels.newer, "newer", null, "newer");
+  const newer = views.button(app, labels.newer, "newer", null, app.newestFirst ? "newer at-top" : "newer");
   newer.hidden = true;
 
   const shell = ui.html`
     <section class="chat" lang="${labels.lang}" aria-label="${app.title}">
       <header class="header">
-        <div class="brand">${views.icon(app, "chat")}</div>
-        <div class="heading"><h1>${app.title}</h1><p>${app.subtitle}</p></div>
-        <div class="utilities">
-          <span class="connection" data-ref="connection"></span>
-          ${views.button(app, labels.refresh, "refresh", "restore", "icon-button")}
+        <div class="heading">
+          <h1>${app.title}</h1><p>${app.subtitle}</p>
         </div>
-        <div class="user-slot" data-ref="userSlot"></div>
+        <div class="header-controls">
+          <div class="utilities">
+            <span class="connection" data-ref="connection"></span>
+            ${views.button(app, labels.refresh, "refresh", "restore", "icon-button")}
+          </div>
+          <div class="user-slot" data-ref="userSlot"></div>
+        </div>
       </header>
       <div class="extension-top" data-ref="top"></div>
-      <div class="history" data-ref="list" data-on-scroll="scrollHistory" tabindex="0" role="log" aria-label="${labels.history}"
-           aria-live="polite" aria-relevant="additions text">
-        <div class="empty" data-ref="empty">
-          ${views.icon(app, "chat")}<h2>${labels.empty}</h2><p>${labels.emptyHint}</p>
+      <div class="conversation">
+        <div class="history-panel">
+          <div class="history" data-ref="list" data-on-scroll="scrollHistory" tabindex="0" role="log" aria-label="${labels.history}"
+               aria-live="polite" aria-relevant="additions text">
+            <div class="empty" data-ref="empty">
+              ${views.icon(app, "chat")}<h2>${labels.empty}</h2><p>${labels.emptyHint}</p>
+            </div>
+          </div>
+          ${newer}
         </div>
+        <div class="extension-bottom" data-ref="bottom"></div>
+        <form class="composer" data-ref="composer" data-on-submit="submitMessage">
+          <p class="hint" data-ref="hint"></p>
+          <div class="input">
+            <textarea data-ref="textarea" data-on-input="updateDraft" data-on-keydown="composerKeydown" rows="2" maxlength="${app.maxLength}"
+                      placeholder="${labels.placeholder}" aria-label="${labels.message}"></textarea>
+            ${sendButton}
+          </div>
+          <div class="composer-foot">
+            <p class="status" data-ref="status" role="status" aria-live="polite"></p>
+            <span class="counter" data-ref="counter"></span>
+          </div>
+        </form>
       </div>
-      ${newer}
-      <div class="extension-bottom" data-ref="bottom"></div>
-      <form class="composer" data-ref="composer" data-on-submit="submitMessage">
-        <p class="hint" data-ref="hint"></p>
-        <div class="input">
-          <textarea data-ref="textarea" data-on-input="updateDraft" data-on-keydown="composerKeydown" rows="2" maxlength="${app.maxLength}"
-                    placeholder="${labels.placeholder}" aria-label="${labels.message}"></textarea>
-          ${sendButton}
-        </div>
-        <div class="composer-foot">
-          <p class="status" data-ref="status" role="status" aria-live="polite"></p>
-          <span class="counter" data-ref="counter"></span>
-        </div>
-      </form>
       <dialog class="dialog" data-ref="dialog" data-on-cancel="cancelDialog" data-on-click="dialogBackdrop" aria-label="${labels.message}"></dialog>
     </section>`;
   return { ...refs(shell), shell, sendButton, newer };
@@ -68,8 +75,10 @@ export function message(app, message) {
         </div>
         <div class="body" data-ref="body"></div>
         <p class="flag" data-ref="flag"></p>
-        <div class="reactions" data-ref="reactions"></div>
-        <div class="actions" data-ref="actions"></div>
+        <div class="message-tools">
+          <div class="reactions" data-ref="reactions"></div>
+          <div class="actions" data-ref="actions"></div>
+        </div>
         <div class="message-extension" data-ref="extension"></div>
       </div>
     </article>`;

@@ -1,0 +1,19 @@
+# Changelog
+
+Notable changes to the ccmjs Chat component are documented here, newest first.
+
+## 1.0.0
+
+### Added
+
+- Visitors can read chat history and see who reacted with each emoji. Signing in
+  through the optional User component enables posting, reacting and reporting.
+- Each message has its own record. Its author can edit it, delete it or restore
+  it from a private archive. A deletion notice marks its place in the conversation.
+- Each participant owns their reaction and report records through `_.owner` and
+  can withdraw either. Reported messages display a flag and a report count.
+- WebSocket updates patch the affected parts of the chat and preserve open
+  drafts and keyboard focus. Server writes use `ifMatch` to detect conflicts.
+- The English demo bundles User for sign-in and registration. Embedders can
+  select English or German labels, customize views, icons and styles, and use
+  `extensions` to respond to events emitted by the chat.

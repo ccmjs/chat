@@ -4,10 +4,23 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" type="image/svg+xml" sizes="any" href="./libs/user/resources/favicon.svg">
-  <title>Chat · ccmjs</title>
+  <title>Chat and comments · ccmjs</title>
+  <style>
+    main {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 32rem), 1fr));
+      gap: 1rem;
+      max-width: 121rem;
+      margin-inline: auto;
+    }
+    main > ccm-app { display: grid; min-width: 0; }
+  </style>
   <script src="./libs/framework/ccm-29.1.0.min.js"></script>
 </head>
 <body>
-<ccm-app component="./ccm.chat.mjs" config='["ccm.load", "./resources/configs.mjs#demo"]'></ccm-app>
+  <main>
+    <ccm-app component="./ccm.chat.mjs" config='["ccm.load", "./resources/configs.mjs#demo"]'></ccm-app>
+    <ccm-app component="./ccm.chat.mjs" config='["ccm.load", "./resources/configs.mjs#comments"]'></ccm-app>
+  </main>
 </body>
 </html>

@@ -10,6 +10,8 @@ icons from `resources/content.mjs`. The component's `config` documents its
 dependencies and customization options. The bundled ccmjs framework and its license
 are in `libs/framework`.
 
+See the [changelog](CHANGELOG.md) for release notes.
+
 ## Run the demo locally
 
 1. From the `chat` directory, run `python3 -m http.server 8000`.
@@ -17,8 +19,10 @@ are in `libs/framework`.
 
 The demo uses `https://kless.inf.h-brs.de/api/` for both chat data and authentication.
 Participants can register through the bundled `user` component in `libs/user`.
-The entry page loads ccmjs and embeds a declarative `<ccm-app>` that selects the
-`demo` export. See [index.html](index.html) and the [demo configuration](resources/configs.mjs).
+The entry page embeds two independent discussions using the `demo` and `comments`
+presets. The chat and the flat comment section appear side by side when space
+allows and stack on narrower screens. See [index.html](index.html) and the
+[demo configuration](resources/configs.mjs).
 
 For your own deployment, choose a server, configure the `user` component and decide
 whether to enable registration. The chat API must accept the credentials issued by
@@ -61,6 +65,39 @@ for previews and a server for enforcing access permissions or syncing across dev
 The demo loads ccmjs 29.1.0, User 1.2.0 and the UI resources from `libs`. The demo
 configuration specifies the local resource paths. The shorter embedding example
 above uses the User release's default CDN URLs for its UI resources.
+
+### Flat comments under a post or task
+
+Place the component below the content and load the `comments` preset. The example
+assumes the Chat repository is served at `/chat/`. Include the framework script
+once per page.
+
+```html
+<script src="/chat/libs/framework/ccm-29.1.0.min.js"></script>
+<article>
+  <h1>Task 17</h1>
+  <p>Which changes would make the course easier to navigate?</p>
+</article>
+<ccm-app component="/chat/ccm.chat.mjs" config='{
+  "config": ["ccm.load", "/chat/resources/configs.mjs#comments"],
+  "data.key": "task_17",
+  "data.store.1.observe.chat": "task_17"
+}'></ccm-app>
+```
+
+Use the same stable ID in both places. `data.key` selects the discussion for reads
+and writes. `data.store.1.observe.chat` subscribes to its live updates. Give each
+post or task its own ID, such as `post_42` or `task_17`. IDs start with a lowercase
+ASCII letter and contain up to 32 lowercase letters, digits or underscores in total.
+Loading the preset without overrides opens the example discussion `post_1`.
+
+Comments appear oldest first in a flat list that grows with the page. Add
+`"newestFirst": true` to the embed configuration to show new comments at the top. Enter inserts
+a line break and **Post comment** submits the draft. The preset shares the demo's
+server and sign-in configuration. Its default read access is public. For restricted
+content, set the discussion's [read permissions](#data-and-permissions) to match
+the containing post or task. For German, select `#commentLabels.de` for the
+comment section, `#labels.de` for User and `de-DE` for `locale`.
 
 ## Data and permissions
 
@@ -137,8 +174,8 @@ to its text, metadata, report flag, reactions and actions separately. An incomin
 reaction updates the relevant chips and any open reaction details. Other messages,
 extension slots, the composer, the User component and open editors keep their DOM
 nodes. Drafts and scroll position survive updates. The chat scrolls to the latest
-message when the reader is already near the bottom or sends a message. Readers
-further up the history can use the **New messages** button to jump down.
+message when the reader is already near it or sends a message. Readers elsewhere
+in the history can use the **New messages** button to jump to the latest entry.
 
 Server writes use `set(..., undefined, { ifMatch })`. If two sessions for the same
 account change reactions or reports concurrently, the component retries against
@@ -166,16 +203,23 @@ labels use their English defaults. The full defaults are in [ccm.chat.mjs](ccm.c
 | `permissions` | Read access for newly created public records |
 | `refreshInterval`, `refreshDelay` | Periodic refresh interval and delay for batching live notifications, in milliseconds |
 | `conflictRetries` | Maximum number of write attempts for concurrent changes to reactions or reports |
-| `scrollThreshold` | Distance from the bottom, in pixels, at which the chat scrolls automatically |
+| `newestFirst` | Display new entries at the top in chat or comments. Defaults to `false`. |
+| `scrollThreshold` | Distance in pixels from the latest end of the history at which the chat follows new entries |
 | `icons` | Default icons from `resources/content.mjs#icons`. Override individual icons with trusted SVG. |
 | `ui` | Bundled `ccm-ui` library for HTML templates, loaded through `ccm.load` |
 | `views` | DOM factories loaded from `resources/views.mjs` through `ccm.load`. Overrides must provide the same signatures and DOM references. |
 | `css` | Component stylesheet, loaded from `resources/styles.css` through `ccm.load` by default |
 | `styles` | Custom CSS text applied after the stylesheet |
+| `theme` | Override individual ccmjs theme values for this chat or comment section. For example, `theme: { accent: "#6045a0", "accent-hover": "#49327f", radius: "12px" }`. |
 | `extensions` | Ordered asynchronous extensions, which can also be loaded through `ccm.load` |
 
 Message content is rendered as plain text in DOM text nodes. Custom CSS, SVG icons
 and JavaScript extensions are trusted configuration supplied by the operator.
+
+The toolbar and chat dialogs use the ccmjs tile logo. Set `theme.logo` to a CSS
+image such as `url("/assets/logo.svg")` to replace it. The stylesheet also accepts
+`background`, `surface`, `text`, `muted`, `border`, `positive`, `highlight`,
+`danger` and `font` as theme keys. Both presets adapt to the width of their embed.
 
 ### View events
 

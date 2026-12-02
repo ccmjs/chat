@@ -49,35 +49,37 @@ export const component = {
     refreshDelay: 40,
     /** Maximum attempts for conditional updates of reaction/report aggregates. */
     conflictRetries: 4,
-    /** Scroll to the bottom only while already near it, or after sending your own message. */
+    /** Display the newest message or comment at the top. By default new entries appear at the bottom. */
+    newestFirst: false,
+    /** Follow new messages while near the newest entry, or after sending your own message. */
     scrollThreshold: 100,
     /** Template helpers used by the chat views to create new DOM elements. */
-    ui: ["ccm.load", import.meta.url.startsWith("blob:")
-      ? "././libs/ccm-ui/ccm-ui-1.0.0.min.mjs"
-      : new URL("./libs/ccm-ui/ccm-ui-1.0.0.min.mjs", import.meta.url).href],
+    ui: ["ccm.load", "././libs/ccm-ui/ccm-ui-1.0.0.min.mjs"],
     /** DOM factories for the shell, messages and dialogs. Individual factories may be overridden. */
-    views: ["ccm.load", import.meta.url.startsWith("blob:")
-      ? "././resources/views.mjs"
-      : new URL("./resources/views.mjs", import.meta.url).href],
+    views: ["ccm.load", "././resources/views.mjs"],
     /** Chat stylesheet loaded into the instance through ccm.load. */
-    css: ["ccm.load", import.meta.url.startsWith("blob:")
-      ? "././resources/styles.css"
-      : new URL("./resources/styles.css", import.meta.url).href],
+    css: ["ccm.load", "././resources/styles.css"],
     /** Optional trusted CSS text applied after the configured stylesheet. */
     styles: "",
+    /** CSS theme overrides for the chat and comments. Keys match --chat-* without the prefix,
+     * e.g. { accent: "#6045a0", "accent-hover": "#49327f", radius: "12px", logo: "url(/logo.svg)" }.
+     */
+    theme: {},
     /** Inline SVG overrides (trusted configuration), keyed by chat/send/edit/delete/restore/reaction/report/close. */
-    icons: ["ccm.load", import.meta.url.startsWith("blob:")
-      ? "././resources/content.mjs#icons"
-      : new URL("./resources/content.mjs#icons", import.meta.url).href],
+    icons: ["ccm.load", "././resources/content.mjs#icons"],
     /** Ordered async functions receiving { app, type, ...detail }.
      * May also be ["ccm.load", "https://example.org/extensions.mjs#myExtension"].
      * before-* hooks can mutate event.input or set event.cancel = true. See README for all events.
      */
     extensions: [],
     /** English by default. Select #labels.de for German or supply individual text overrides. */
-    labels: ["ccm.load", import.meta.url.startsWith("blob:")
-      ? "././resources/content.mjs#labels.en"
-      : new URL("./resources/content.mjs#labels.en", import.meta.url).href],
+    labels: ["ccm.load", "././resources/content.mjs#labels.en"],
+  },
+  // Resolve local checkout paths against the component URL supplied by ccmjs.
+  // A release build already has absolute URLs in these ccm.load dependencies.
+  ready() {
+    for (const dependency of Object.values(this.config))
+      if (dependency?.[0] === "ccm.load") dependency[1] = resourceURL(dependency[1], this.url);
   },
   Instance: function () {
     let store, source, mounted = false, destroyed = false, session = 0, generation = 0;
@@ -134,11 +136,12 @@ export const component = {
     this.init = async () => {
       const factories = ["main", "message", "icon", "button", "dialogHeading", "editor", "confirmation",
         "reactionDetails", "reactionGroup", "reactionUser"];
+      const defaultURL = name => resourceURL(component.config[name][1], this.component?.url);
       if (factories.some(name => this.views?.[name] === undefined))
-        this.views = { ...await this.ccm.load(component.config.views[1]), ...this.views };
+        this.views = { ...await this.ccm.load(defaultURL("views")), ...this.views };
       for (const name of factories)
         if (typeof this.views[name] !== "function") throw new Error(`views.${name} must be a function.`);
-      const [labels, icons] = await this.ccm.load(component.config.labels[1], component.config.icons[1]);
+      const [labels, icons] = await this.ccm.load(defaultURL("labels"), defaultURL("icons"));
       this.labels = { ...labels, ...this.labels };
       this.icons = { ...icons, ...this.icons };
       this.title ??= this.labels.title;
@@ -483,9 +486,7 @@ export const component = {
           switch (action) {
             case "send": return composer.requestSubmit();
             case "newer":
-              list.scrollTop = list.scrollHeight;
-              newer.hidden = true;
-              return;
+              return scrollToLatest();
             case "refresh":
               if (source.url && store.observe && this.gui.connection !== "connected") { store.close?.(); store.connect?.(); }
               await this.refresh();
@@ -532,7 +533,7 @@ export const component = {
           }
         }).catch(() => {});
       },
-      scrollHistory: () => { if (nearBottom()) newer.hidden = true; },
+      scrollHistory: () => { if (nearLatest()) newer.hidden = true; },
       cancelDialog: event => {
         event.preventDefault();
         if (!this.gui.busy) closeDialog();
@@ -553,6 +554,8 @@ export const component = {
       const parts = this.views.main(this);
       ({ shell, list, composer, textarea, sendButton, hint, status, connection, counter, empty, newer, dialog, userSlot } = parts);
       const { top, bottom } = parts;
+      for (const [key, value] of Object.entries(this.theme || {}))
+        if (/^[a-z][a-z0-9-]*$/.test(key)) shell.style.setProperty(`--chat-${key}`, String(value));
       bindView(shell);
       this.element.replaceChildren(shell);
       if (this.styles) {
@@ -564,7 +567,11 @@ export const component = {
       this.dom = { shell, history: list, composer, textarea, dialog, top, bottom, user: userSlot };
       updateComposer(); renderConnection(); announce(this.labels.loading);
     };
-    const nearBottom = () => !list || list.scrollHeight - list.clientHeight - list.scrollTop <= this.scrollThreshold;
+    const nearLatest = () => (this.newestFirst ? list.scrollTop : list.scrollHeight - list.clientHeight - list.scrollTop) <= this.scrollThreshold;
+    const scrollToLatest = () => {
+      list.scrollTop = this.newestFirst ? 0 : list.scrollHeight;
+      newer.hidden = true;
+    };
     const updateComposer = () => {
       if (!composer) return;
       const person = actor();
@@ -688,12 +695,16 @@ export const component = {
       return changed.length > 0;
     };
 
-    const render = async (forceBottom = false) => {
+    const render = async (forceLatest = false) => {
       if (!list || destroyed) return;
       const version = ++renderVersion;
-      const atBottom = nearBottom(), scroll = list.scrollTop, visible = messages(), ids = new Set(visible.map(message => keyOf(message.key)));
-      const anchor = [...cards.values()].find(card => card.element.getBoundingClientRect().bottom > list.getBoundingClientRect().top);
-      const anchorTop = anchor?.element.getBoundingClientRect().top;
+      const followLatest = forceLatest || nearLatest(), scroll = list.scrollTop, visible = messages();
+      if (this.newestFirst) visible.reverse();
+      const ids = new Set(visible.map(message => keyOf(message.key)));
+      const listTop = list.getBoundingClientRect().top;
+      const anchor = !followLatest && Array.from(list.children).find(element =>
+        element !== empty && element.getBoundingClientRect().bottom > listTop);
+      const anchorTop = anchor && anchor.getBoundingClientRect().top;
       const changed = [], removed = [];
       for (const [key, card] of cards) if (!ids.has(key)) {
         if (card.element.contains(focusedElement())) list.focus({ preventScroll: true });
@@ -719,10 +730,11 @@ export const component = {
       }
       assign(empty, "hidden", visible.length > 0);
       if (list.lastElementChild !== empty) list.append(empty);
-      if (forceBottom || atBottom) { list.scrollTop = list.scrollHeight; newer.hidden = true; }
-      else if (anchor?.element.isConnected) list.scrollTop = scroll + anchor.element.getBoundingClientRect().top - anchorTop;
-      else list.scrollTop = scroll;
-      if (added && !atBottom && !forceBottom) newer.hidden = false;
+      if (followLatest) scrollToLatest();
+      else {
+        list.scrollTop = anchor?.isConnected ? scroll + anchor.getBoundingClientRect().top - anchorTop : scroll;
+        if (added) newer.hidden = false;
+      }
       if (!status.classList.contains("error")) announce("");
       updateComposer(); renderConnection();
       if (dialogState?.type === "reactions") updateReactionDialog();
@@ -809,3 +821,7 @@ export const component = {
     };
   },
 };
+
+function resourceURL(path, componentURL) {
+  return componentURL ? new URL(path, new URL(componentURL, location.href)).href : path;
+}

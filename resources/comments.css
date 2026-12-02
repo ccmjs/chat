@@ -1,0 +1,2 @@
+/* Keep the comment list in the page's normal scrolling flow. */
+:where(.chat) .history { max-height: none; overflow: visible; }
