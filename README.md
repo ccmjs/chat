@@ -20,7 +20,7 @@ See the [changelog](CHANGELOG.md) for release notes.
 The demo uses `https://kless.inf.h-brs.de/api/` for both chat data and authentication.
 Participants can register through the bundled `user` component in `libs/user`.
 The entry page embeds two independent discussions using the `demo` and `comments`
-presets. The chat and the flat comment section appear side by side when space
+presets. The chat and the comment section appear side by side when space
 allows and stack on narrower screens. See [index.html](index.html) and the
 [demo configuration](resources/configs.mjs).
 
@@ -31,7 +31,7 @@ the authentication backend at `user.url`. Pages served over HTTPS require an HTT
 ## Embedding
 
 Visitors can read any messages the server grants them access to. With the optional
-`user` component, signing in enables posting, reacting and reporting. Only the
+`user` component, signing in enables posting, replying, reacting and reporting. Only the
 message owner can edit, delete or restore it. Without a signed-in user, both the
 interface and the public JavaScript API provide read-only access.
 
@@ -65,7 +65,7 @@ for previews and a server for enforcing access permissions or syncing across dev
 The demo loads ccmjs 29.1.0 and User 1.2.0 from `libs`. User loads its UI library,
 views, stylesheet, icons and English labels from the release's default jsDelivr URLs.
 
-### Flat comments under a post or task
+### Comments under a post or task
 
 Place the component below the content and load the `comments` preset. The example
 uses a page in the checkout directory, such as `/chat/task_17.html`. The local
@@ -92,13 +92,34 @@ post or task its own ID, such as `post_42` or `task_17`. IDs start with a lowerc
 ASCII letter and contain up to 32 lowercase letters, digits or underscores in total.
 Loading the preset without overrides opens the example discussion `post_1`.
 
-Comments appear oldest first in a flat list that grows with the page. Add
+Comments appear oldest first in a list that grows with the page. Add
 `"newestFirst": true` to the embed configuration to show new comments at the top. Enter inserts
 a line break and **Post comment** submits the draft. The preset shares the demo's
 server and sign-in configuration. Its default read access is public. For restricted
 content, set the discussion's [read permissions](#data-and-permissions) to match
 the containing post or task. For German, select `#commentLabels.de` for the
 comment section, `#labels.de` for User and `de-DE` for `locale`.
+
+### Replies in chat and comments
+
+Select **Reply** on a message, write in the composer and choose **Send reply**.
+The composer names the recipient. **Cancel reply** lets you use your draft as a
+new top-level message. Replies appear directly below the thread starter with
+one level of indentation. If Alice posts a question, Bob replies and Carol
+replies to Bob, both replies appear at the same level. Bob's direct reply appears
+without a preview of Alice's question. Carol's reply names Bob
+and quotes a short excerpt from the specific message she answered. Select the
+excerpt to scroll to that message and give it keyboard focus. Signed-out readers
+can also use the preview. It reflects edits, shows a deletion notice while the
+target is deleted, and shows the text again after restoration. If the target is
+unavailable to the reader, the preview shows an unavailable notice and disables
+the jump. The reply stores only the reference used to look up the excerpt.
+
+The thread starter always appears first. `newestFirst` controls the order of
+threads and the order of replies within each thread. Each person owns their
+reply and can edit, delete or restore it like any other message. Deleting the
+thread starter leaves its replies visible below the deletion notice.
+Set `"features.replies": false` to turn off new replies.
 
 ## Data and permissions
 
@@ -149,6 +170,8 @@ private archives each have their own records.
 | `_id` | String (MongoDB only) | MongoDB stores the same key as one comma-separated string, such as `"lobby,message,b9d9adfd910346788c27eb40de517449"`. The adapter converts it back to `key` when reading. |
 | `chat` | String | Discussion ID from `data.key`, also the first part of the message key. Reads and live subscriptions use it to select a discussion. |
 | `kind` | String | Always `"message"` for a message or comment. |
+| `replyTo` | String (replies only) | ID of the message the author selected, from its `key[2]` in this chat. |
+| `thread` | String (replies only) | ID of the top-level message. A direct reply uses the same ID for `replyTo` and `thread`. A reply to a reply inherits its target's `thread`. Top-level messages omit both fields. |
 | `public` | Boolean | Always `true` for message records, including deleted ones. The history query selects records with this flag. The server checks read permissions separately. |
 | `text` | String | Current plain-text body. Deleting the message sets it to `""`. Restoring it copies the text back from the private archive. |
 
@@ -408,6 +431,104 @@ the conversation.
 - **Carol's report** still refers to that ID in her own record. The restored
   message displays the report flag again with a count of one.
 
+#### Bob replies to Alice and Carol replies to Bob
+
+After Alice restores “Meet at the library at 10.”, Bob replies directly to her
+message. Both `replyTo` and `thread` contain Alice's message ID (`key[2]`).
+
+```json
+{
+  "key": ["lobby", "message", "b40cb1eaf634462d9ce883dacb3243fb"],
+  "chat": "lobby",
+  "kind": "message",
+  "public": true,
+  "author": { "realm": "ccm", "key": "bob", "name": "Bob" },
+  "_": {
+    "owner": "ccm:bob",
+    "access": { "get": "all", "set": "owner", "del": "owner" }
+  },
+  "text": "Which entrance should we use?",
+  "replyTo": "b9d9adfd910346788c27eb40de517449",
+  "thread": "b9d9adfd910346788c27eb40de517449",
+  "createdAt": "2026-12-02T09:15:00.000Z",
+  "updatedAt": "2026-12-02T09:15:00.000Z",
+  "editedAt": null,
+  "deletedAt": null,
+  "deleted": false,
+  "archive": null,
+  "revision": 1,
+  "mutation": "c0bad18e08e04f58b3b258223cbbda13"
+}
+```
+
+Carol selects **Reply** on Bob's question. Her `replyTo` contains Bob's
+message ID, and her `thread` contains Alice's message ID. The chat can show
+“Reply to Bob” and place Carol's answer at the same indentation as Bob's.
+
+```json
+{
+  "key": ["lobby", "message", "ca57128611874d9f9af7d0bc6c1d7804"],
+  "chat": "lobby",
+  "kind": "message",
+  "public": true,
+  "author": { "realm": "ccm", "key": "carol", "name": "Carol" },
+  "_": {
+    "owner": "ccm:carol",
+    "access": { "get": "all", "set": "owner", "del": "owner" }
+  },
+  "text": "Use the entrance facing the park.",
+  "replyTo": "b40cb1eaf634462d9ce883dacb3243fb",
+  "thread": "b9d9adfd910346788c27eb40de517449",
+  "createdAt": "2026-12-02T09:16:00.000Z",
+  "updatedAt": "2026-12-02T09:16:00.000Z",
+  "editedAt": null,
+  "deletedAt": null,
+  "deleted": false,
+  "archive": null,
+  "revision": 1,
+  "mutation": "d919e6a845724f12aa0777e5330e177d"
+}
+```
+
+#### Alice deletes and restores the thread starter again
+
+At 09:20 UTC, Alice deletes her library message a second time. At 09:22 UTC,
+she restores it. Readers see the following three messages in the same order
+throughout, with Bob's and Carol's replies indented one level below Alice.
+
+| Message | 09:20 · Thread starter deleted | 09:22 · Thread starter restored |
+| --- | --- | --- |
+| Alice’s thread starter | This message was deleted. | Meet at the library at 10. |
+| Bob’s reply to Alice | Which entrance should we use? | Which entrance should we use? |
+| Carol’s reply to Bob | Use the entrance facing the park. | Use the entrance facing the park. |
+
+Alice's message keeps its key through both writes. Revision 4 points to a fresh
+private archive. Revision 5 restores the text and clears the archive reference.
+After the store confirms the restore, the component deletes that archive.
+
+Bob and Carol each own a separate message record. Both records stay at revision
+1 with their original text and timestamps. Bob's `replyTo` points to Alice's
+message and Carol's `replyTo` points to Bob's. Both `thread` fields keep Alice's
+message ID, so the replies stay together even while readers see the deletion notice.
+
+#### Bob deletes and restores his reply to Alice
+
+At 09:25 UTC, Bob deletes his question about the library entrance. At 09:27 UTC,
+he restores it. Both replies appear one level below Alice's message throughout.
+
+| Message | 09:25 · Bob’s reply deleted | 09:27 · Bob’s reply restored |
+| --- | --- | --- |
+| Alice’s thread starter | Meet at the library at 10. | Meet at the library at 10. |
+| Bob’s reply to Alice | This message was deleted. | Which entrance should we use? |
+| Carol’s reply to Bob | Use the entrance facing the park. | Use the entrance facing the park. |
+
+Carol's preview keeps the label “Reply to Bob.” At 09:25 it shows the deletion
+notice. At 09:27 it shows “Which entrance should we use?” again. Selecting
+either version takes the reader to Bob's reply. Her `replyTo` identifies Bob's
+record, which keeps its key and author through deletion (revision 2) and restoration (revision 3). Her
+`thread` still identifies Alice's message. Carol's own record stays at revision 1
+with its original text and timestamps.
+
 ### Deleting and restoring messages
 
 ccm read permissions apply to the entire record. If the original text were kept
@@ -478,8 +599,9 @@ labels use their English defaults. The full defaults are in [ccm.chat.mjs](ccm.c
 | `title`, `subtitle`, `labels` | Headings, interface text, accessible names and error messages |
 | `locale`, `dateFormat` | Locale and timestamp formatting options |
 | `maxLength`, `sendOnEnter` | Maximum message length and whether Enter sends. Shift+Enter inserts a line break. |
-| `features` | Enable or disable `edit`, `delete`, `restore`, `reactions` and `reports` individually |
-| `emojis` | Emoji available in the picker. Existing reactions remain visible. |
+| `replyPreviewLength` | Maximum number of Unicode code points in a reply excerpt before the ellipsis. Defaults to `96`. |
+| `features` | Enable or disable `replies`, `edit`, `delete`, `restore`, `reactions` and `reports` individually |
+| `emojis` | Reaction palette loaded from `resources/content.mjs#emojis`. Supply an array to replace it. Existing reactions remain visible when the list changes. |
 | `permissions` | Read access for newly created public records |
 | `refreshInterval`, `refreshDelay` | Periodic refresh interval and delay for batching live notifications, in milliseconds |
 | `conflictRetries` | Maximum number of write attempts for concurrent changes to reactions or reports |
@@ -524,6 +646,7 @@ emoji from the button's `data-emoji`.
 | --- | --- |
 | `start()`, `refresh()` | Start the chat or refresh it from the store, respectively |
 | `send(text)` | Create a message |
+| `reply(key, text)` | Reply to a visible, undeleted message using its full key. Returns the new message record. |
 | `edit(key, text, revision?)` | Edit your own message. Pass the revision seen when the editor opened to detect a conflicting edit. |
 | `delete(key, revision?)`, `restore(key)` | Delete or restore your own message |
 | `react(key, emoji, active?)` | Add or remove your reaction. Omit `active` to toggle it. |
@@ -540,16 +663,16 @@ if a hook cancels the operation. Errors reject the promise. Lifecycle events are
 `init`, `ready`, `before-start`, `mount`, `start`, `refresh`, `user`, `connection`
 and `destroy`.
 
-Before writing, the component emits `before-send`, `before-edit`, `before-delete`,
+Before writing, the component emits `before-send`, `before-reply`, `before-edit`, `before-delete`,
 `before-restore`, `before-react` or `before-report` with `{ input, user, cancel }`.
 Extensions can change `input` or set `cancel = true`. The component then checks
 the current session, permissions and input before committing the change. A
-successful write emits `send`, `edit`, `delete`, `restore`, `react` or `report`
+successful write emits `send`, `reply`, `edit`, `delete`, `restore`, `react` or `report`
 with `{ record, input, user }`. The write still succeeds if a post-commit listener
 throws an error.
 
 The `render-message` event carries `{ message, element, slot, changed }`. Its
-`changed` array lists the affected regions (`meta`, `body`, `report`, `reactions`,
+`changed` array lists the affected regions (`reply`, `meta`, `body`, `report`, `reactions`,
 `actions`). The `render` event carries `{ changed, removed, dom }`, where `changed`
 contains DOM elements and `removed` contains serialized record keys. Both events
 fire only for changes to the message DOM. Opening the reaction details emits
@@ -574,23 +697,3 @@ After `mount`, extensions can add their own elements to `app.dom.top` and
 Other stable references on `app.dom` include `history`, `composer`, `textarea`,
 `user` and `dialog`. The chat rejects a second mutation while one is in progress,
 including a mutation started by a hook that the first operation is awaiting.
-
-## Tests
-
-The test suite lives in the local `test/` directory, which Git ignores.
-With that directory present, run `npm --prefix test test` from the repository root
-to check record storage, permissions and conflict handling. The browser integration test is opt-in. It
-uses the real User component and a local ccm-server with isolated in-memory storage.
-
-To include the browser test, use an existing Playwright installation and a sibling
-`ccm-server` checkout with its dependencies installed.
-
-```sh
-CHAT_PLAYWRIGHT=/absolute/path/to/playwright/index.mjs node --test test/browser.test.mjs
-```
-
-Set `CHAT_BROWSER` to use an existing Chrome or Chromium executable, `CCM_SERVER_ROOT`
-to select a different server checkout, or `CHAT_SCREENSHOT` to save a screenshot.
-The test checks WebSocket updates, server-side ownership restrictions, private
-archives and the mobile layout. It also verifies that realtime updates preserve DOM
-nodes, keyboard focus and drafts.

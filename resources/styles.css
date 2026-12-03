@@ -110,6 +110,20 @@
 
   .message { display: flex; gap: 12px; padding-block: 16px; }
   .message + .message { border-top: 1px solid var(--chat-border); }
+  .message.reply {
+    margin-inline-start: clamp(12px, 5%, 44px); padding-inline-start: 12px;
+    border-inline-start: 2px solid var(--chat-border);
+  }
+  .message:focus { outline: 2px solid var(--chat-accent); outline-offset: -2px; }
+  .reply-preview {
+    display: grid; justify-content: stretch; gap: 2px; max-width: 100%; margin-bottom: 6px;
+    padding: 5px 10px; text-align: start; border-inline-start: 3px solid var(--chat-accent);
+    background: var(--chat-background);
+  }
+  .reply-info { color: var(--chat-muted); font-size: 13px; overflow-wrap: anywhere; }
+  .reply-excerpt { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: normal; }
+  .reply-preview:hover:enabled .reply-excerpt { text-decoration: underline; }
+  .reply-context { display: flex; align-items: center; gap: 8px; color: var(--chat-muted); overflow-wrap: anywhere; }
   .avatar {
     display: grid; place-items: center; flex: 0 0 35px; height: 35px; border-radius: 50%;
     color: var(--chat-accent); background: color-mix(in srgb, var(--chat-accent) 12%, var(--chat-surface));

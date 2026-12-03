@@ -10,6 +10,9 @@ Notable changes to the ccmjs Chat component are documented here, newest first.
   through the optional User component enables posting, reacting and reporting.
 - Each message has its own record. Its author can edit it, delete it or restore
   it from a private archive. A deletion notice marks its place in the conversation.
+- Signed-in participants can reply to messages and comments. Replies to replies
+  appear one level below the thread starter and show a clickable excerpt
+  that takes readers to the specific message it answers.
 - Each participant owns their reaction and report records through `_.owner` and
   can withdraw either. Reported messages display a flag and a report count.
 - WebSocket updates patch the affected parts of the chat and preserve open

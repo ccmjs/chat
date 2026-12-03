@@ -12,8 +12,8 @@ export const component = {
   config: {
     /** Store and chat identifier. Use the same key for all participants.
      * Local IndexedDB by default; local stores do NOT enforce permissions.
-     * Live example: store: ["ccm.store", { name: "chat", url: "https://example.org/api",
-     *   observe: { chat: "lobby", public: true } }]. Requires ccm-server with ifMatch support.
+     * Live example: `store: ["ccm.store", { name: "chat", url: "https://example.org/api",
+     *   observe: { chat: "lobby", public: true } }]`. Requires ccm-server with `ifMatch` support.
      */
     data: { store: ["ccm.store", { name: "chat" }], key: "lobby" },
 
@@ -22,29 +22,31 @@ export const component = {
      */
     // user: ["ccm.instance", "././libs/user/ccm.user-1.2.0.min.mjs"],
 
-    /** Mount the optional user's UI; false allows an ancestor to render the same session. */
+    /** Mount the optional user's UI; `false` allows an ancestor to render the same session. */
     showUser: true,
     /** Optional heading overrides. By default both come from the selected labels. */
     title: null,
     subtitle: null,
     locale: "en-US",
-    /** Intl.DateTimeFormat options. The full date is always available through the time tooltip. */
+    /** `Intl.DateTimeFormat options`. The full date is always available through the time tooltip. */
     dateFormat: { hour: "2-digit", minute: "2-digit" },
     /** Length in UTF-16 code units, also enforced by the public mutation API. */
     maxLength: 4000,
-    /** Enter sends; Shift+Enter inserts a line break. False requires the send button. */
+    /** Maximum number of Unicode code points quoted from the message identified by `replyTo`. */
+    replyPreviewLength: 96,
+    /** Enter sends; Shift+Enter inserts a line break. Setting `false` requires the send button. */
     sendOnEnter: true,
     /** Enable individual actions; ownership and authentication still apply. */
-    features: { edit: true, delete: true, restore: true, reactions: true, reports: true },
+    features: { replies: true, edit: true, delete: true, restore: true, reactions: true, reports: true },
     /** Offered emoji; existing reactions remain visible even if the palette changes. */
-    emojis: ["👍", "❤️", "😂", "🎉", "🤔", "👀"],
+    emojis: ["ccm.load", "././resources/content.mjs#emojis"],
     /** Read policy for newly created public records. Writes/deletes always remain owner-only.
-     * Use all for anonymous readers, realm, owner, or a realm:group reference.
-     * Optional read-only grants: [{ user: "ccm:alice" }] or [{ group: "ccm:team" }].
+     * Use `all` for anonymous readers, `realm`, `owner`, or a `realm:group` reference.
+     * Optional read-only grants: `[{ user: "ccm:alice" }]` or `[{ group: "ccm:team" }]`.
      * Archives ignore these settings and are always private. Existing records retain their rights.
      */
     permissions: { read: "all", readers: [] },
-    /** Safety reconciliation, also recovers missed events, revoked access and reconnects; 0 disables it. */
+    /** Safety reconciliation, also recovers missed events, revoked access and reconnects; `0` disables it. */
     refreshInterval: 30000,
     /** Coalesce WebSocket bursts before reading current datasets. */
     refreshDelay: 40,
@@ -58,22 +60,22 @@ export const component = {
     ui: ["ccm.load", "././libs/ccm-ui/ccm-ui-1.0.0.min.mjs"],
     /** DOM factories for the shell, messages and dialogs. Individual factories may be overridden. */
     views: ["ccm.load", "././resources/views.mjs"],
-    /** Chat stylesheet loaded into the instance through ccm.load. */
+    /** Chat stylesheet loaded into the instance through `ccm.load`. */
     css: ["ccm.load", "././resources/styles.css"],
     /** Optional trusted CSS text applied after the configured stylesheet. */
     styles: "",
-    /** CSS theme overrides for the chat and comments. Keys match --chat-* without the prefix,
-     * e.g. { accent: "#6045a0", "accent-hover": "#49327f", radius: "12px", logo: "url(/logo.svg)" }.
+    /** CSS theme overrides for the chat and comments. Keys match `--chat-*` without the prefix,
+     * e.g. `{ accent: "#6045a0", "accent-hover": "#49327f", radius: "12px", logo: "url(/logo.svg)" }`.
      */
     theme: {},
-    /** Inline SVG overrides (trusted configuration), keyed by chat/send/edit/delete/restore/reaction/report/close. */
+    /** Inline SVG overrides (trusted configuration), keyed by `chat`, `send`, `reply`, `edit`, `delete`, `restore`, `reaction`, `report` and `close`. */
     icons: ["ccm.load", "././resources/content.mjs#icons"],
-    /** Ordered async functions receiving { app, type, ...detail }.
-     * May also be ["ccm.load", "https://example.org/extensions.mjs#myExtension"].
-     * before-* hooks can mutate event.input or set event.cancel = true. See README for all events.
+    /** Ordered async functions receiving `{ app, type, ...detail }`.
+     * May also be `["ccm.load", "https://example.org/extensions.mjs#myExtension"]`.
+     * `before-*` hooks can mutate `event.input` or set `event.cancel = true`. See README for all events.
      */
     extensions: [],
-    /** English by default. Select #labels.de for German or supply individual text overrides. */
+    /** English by default. Select `#labels.de` for German or supply individual text overrides. */
     labels: ["ccm.load", "././resources/content.mjs#labels.en"],
   },
   Instance: function () {
@@ -91,6 +93,7 @@ export const component = {
       unsubscribe,
       renderVersion = 0;
     let shell, list, composer, textarea, sendButton, hint, status, connection, counter, empty, newer, dialog;
+    let replyTarget = null, replyContext, replyLabel;
     let dialogState = null,
       dialogTrigger = null,
       dialogSignature = "",
@@ -208,6 +211,8 @@ export const component = {
       )
         throw new Error("A compatible user component is required.");
       new Intl.DateTimeFormat(this.locale, this.dateFormat);
+      if (!Number.isInteger(this.replyPreviewLength) || this.replyPreviewLength < 1)
+        throw new Error("replyPreviewLength must be a positive integer.");
       permissions({ realm: "ccm", key: "validation" });
       await this.emit("init");
     };
@@ -264,6 +269,7 @@ export const component = {
       session++;
       generation++;
       this.gui.draft = "";
+      replyTarget = null;
       if (textarea) textarea.value = "";
       closeDialog();
       // Remove previously authorized data immediately; even a failed anonymous refresh must not retain it.
@@ -390,6 +396,9 @@ export const component = {
           record.key[0] === this.data.key &&
           record.key[1] === "message" &&
           validPart(record.key[2]) &&
+          ((record.replyTo === undefined && record.thread === undefined) ||
+            (validPart(record.replyTo) && validPart(record.thread) &&
+              record.replyTo !== record.key[2] && record.thread !== record.key[2])) &&
           typeof record.text === "string" &&
           Number.isFinite(Date.parse(record.createdAt)) &&
           typeof record.deleted === "boolean" &&
@@ -435,10 +444,11 @@ export const component = {
     });
 
     this.send = (text) => mutate("send", { text });
+    this.reply = (key, text) => mutate("reply", { key, text });
     this.edit = (key, text, revision) => mutate("edit", { key, text, revision });
     this.delete = (key, revision) => mutate("delete", { key, revision });
     this.restore = (key) => mutate("restore", { key });
-    /** Explicit target state makes retries idempotent; omit active to toggle against current state. */
+    /** Explicit target state makes retries idempotent; omit `active` to toggle against current state. */
     this.react = (key, emoji, active) => mutate("react", { key, emoji, active });
     this.report = (key, active = true) => mutate("report", { key, active });
 
@@ -490,7 +500,7 @@ export const component = {
         version = session;
       if (!person) throw issue("signIn");
       if (destroyed) throw issue("unavailable");
-      const feature = { react: "reactions", report: "reports" }[type] || type;
+      const feature = { reply: "replies", react: "reactions", report: "reports" }[type] || type;
       if (type !== "send" && !this.features[feature]) throw issue("disabled");
       this.gui.busy = true;
       generation++;
@@ -501,7 +511,7 @@ export const component = {
         if (event.cancel) return null;
         input = event.input;
         assertSession(version, person);
-        if (["send", "edit"].includes(type)) input.text = validateText(input.text);
+        if (["send", "reply", "edit"].includes(type)) input.text = validateText(input.text);
         if (type === "react" && !this.emojis.includes(input.emoji)) throw issue("invalidEmoji");
         const target = await writer(person, version);
         const mutation = uuid();
@@ -539,7 +549,7 @@ export const component = {
       for (let attempt = 0; attempt < this.conflictRetries; attempt++) {
         assertSession(version, person);
         let before, next;
-        if (type === "send") {
+        if (type === "send" || type === "reply") {
           before = null;
           next = {
             ...newRecord("message", sendKey, person),
@@ -551,6 +561,12 @@ export const component = {
             deleted: false,
             archive: null,
           };
+          if (type === "reply") {
+            const parent = requireMessage(await target.get(input.key), input.key);
+            if (parent.deleted) throw issue("unavailable");
+            next.replyTo = parent.key[2];
+            next.thread = parent.thread ?? parent.key[2];
+          }
         } else {
           const message = requireMessage(await target.get(input.key), input.key);
           assertSession(version, person);
@@ -700,6 +716,23 @@ export const component = {
           switch (action) {
             case "send":
               return composer.requestSubmit();
+            case "jump-to-message": {
+              const parentId = currentMessage(key).replyTo;
+              const target = cards.get(keyOf([this.data.key, "message", parentId]))?.element;
+              if (target) {
+                target.focus({ preventScroll: true });
+                target.scrollIntoView({ block: "center" });
+              }
+              return;
+            }
+            case "reply":
+            case "cancel-reply":
+              if (!this.gui.busy) {
+                replyTarget = action === "reply" ? id : null;
+                updateComposer();
+                textarea.focus();
+              }
+              return;
             case "newer":
               return scrollToLatest();
             case "refresh":
@@ -758,13 +791,17 @@ export const component = {
         if (sendButton.disabled || destroyed) return;
         const draft = textarea.value,
           version = session;
-        void this.send(draft)
+        const submission = replyTarget ? this.reply([this.data.key, "message", replyTarget], draft) : this.send(draft);
+        void submission
           .then((saved) => {
             if (saved && version === session && textarea.value === draft) {
               textarea.value = "";
               this.gui.draft = "";
+              replyTarget = null;
               updateComposer();
               textarea.focus();
+              if (saved.thread && list.scrollHeight > list.clientHeight)
+                cards.get(keyOf(saved.key))?.element.scrollIntoView({ block: "nearest" });
             }
           })
           .catch(() => {});
@@ -794,6 +831,8 @@ export const component = {
         shell,
         list,
         composer,
+        replyContext,
+        replyLabel,
         textarea,
         sendButton,
         hint,
@@ -831,6 +870,17 @@ export const component = {
     const updateComposer = () => {
       if (!composer) return;
       const person = actor();
+      const parent = replyTarget && state.find(record => record.kind === "message" && record.key[2] === replyTarget);
+      if (replyContext) {
+        assign(replyContext, "hidden", !replyTarget || !person);
+        if (replyTarget) assign(replyLabel, "textContent", parent && !parent.deleted
+          ? this.labels.replyingTo.replace("{name}", () => parent.author.name) : this.labels.unavailable);
+      }
+      const sendLabel = replyTarget ? this.labels.sendReply : this.labels.send;
+      assign(sendButton, "title", sendLabel);
+      attribute(sendButton, "aria-label", sendLabel);
+      const caption = sendButton.querySelector(".send-label");
+      if (caption) assign(caption, "textContent", sendLabel);
       assign(hint, "hidden", Boolean(person));
       assign(hint, "textContent", this.user ? this.labels.loginHint : this.labels.readonly);
       assign(textarea.parentElement, "hidden", !person);
@@ -839,7 +889,8 @@ export const component = {
       assign(
         sendButton,
         "disabled",
-        !person || this.gui.busy || !textarea.value.trim() || textarea.value.length > this.maxLength,
+        !person || this.gui.busy || Boolean(replyTarget && (!parent || parent.deleted)) ||
+          !textarea.value.trim() || textarea.value.length > this.maxLength,
       );
       // Keep drafts editable while saving; clear only the exact submitted draft after confirmation.
       attribute(composer, "aria-busy", String(this.gui.busy));
@@ -878,8 +929,18 @@ export const component = {
       return message && !message.deleted ? reactionGroups(message) : [];
     };
 
+    const replyExcerpt = (parent) => {
+      if (!parent) return this.labels.unavailable;
+      if (parent.deleted) return this.labels.deleted;
+      const text = parent.text.trim().replace(/\s+/gu, " ");
+      if (text.length <= this.replyPreviewLength) return text;
+      const characters = Array.from(text);
+      return characters.length > this.replyPreviewLength
+        ? characters.slice(0, this.replyPreviewLength).join("").trimEnd() + "…" : text;
+    };
+
     // Each subregion has its own signature. A reaction never replaces text, metadata, actions or extension nodes.
-    const patchCard = async (card, message) => {
+    const patchCard = async (card, message, parent) => {
       const person = actor(),
         groups = message.deleted ? [] : reactionGroups(message);
       const reports = reportsFor(message),
@@ -892,6 +953,23 @@ export const component = {
         apply();
         changed.push(name);
       };
+      const showPreview = message.replyTo !== message.thread;
+      const excerpt = showPreview ? replyExcerpt(parent) : "";
+      const label = showPreview && parent
+        ? this.labels.replyingTo.replace("{name}", () => parent.author.name) : this.labels.reply;
+      patch("reply", [message.replyTo, showPreview, label, excerpt, showPreview && Boolean(parent)], () => {
+        card.element.classList.toggle("reply", Boolean(message.replyTo));
+        if (card.replyInfo) {
+          assign(card.replyInfo, "hidden", !showPreview);
+          assign(card.replyInfo, "textContent", showPreview ? label : "");
+        }
+        if (card.replyPreview) {
+          assign(card.replyPreview, "hidden", !showPreview);
+          assign(card.replyPreview, "disabled", !showPreview || !parent);
+          assign(card.replyPreview, "title", showPreview && parent ? this.labels.jumpToMessage : "");
+          assign(card.replyExcerpt, "textContent", excerpt);
+        }
+      });
       patch("meta", [message.author, message.createdAt, message.editedAt, message.deleted], () => {
         assign(card.author, "textContent", message.author.name);
         assign(card.author, "title", ownerOf(message.author));
@@ -953,6 +1031,8 @@ export const component = {
           if (isOwner(message, person) && this.features.restore)
             card.actions.append(createButton(this.labels.restore, "restore", "restore", "icon-button"));
         } else {
+          if (this.features.replies)
+            card.actions.append(createButton(this.labels.reply, "reply", "reply", "icon-button"));
           if (this.features.reactions)
             card.actions.append(createButton(this.labels.reaction, "reactions", "reaction", "icon-button"));
           if (isOwner(message, person) && this.features.edit)
@@ -997,8 +1077,21 @@ export const component = {
       const version = ++renderVersion;
       const followLatest = forceLatest || nearLatest(),
         scroll = list.scrollTop,
-        visible = messages();
-      if (this.newestFirst) visible.reverse();
+        ordered = messages();
+      if (this.newestFirst) ordered.reverse();
+      const byId = new Map(ordered.map(message => [message.key[2], message]));
+      const roots = [], threads = new Map();
+      for (const message of ordered) {
+        const root = byId.get(message.thread);
+        if (root && !root.thread) {
+          if (!threads.has(message.thread)) threads.set(message.thread, []);
+          threads.get(message.thread).push(message);
+        } else {
+          // A reply is still readable when the thread starter was removed or its read access changed.
+          roots.push(message);
+        }
+      }
+      const visible = roots.flatMap(root => [root, ...(threads.get(root.key[2]) || [])]);
       const ids = new Set(visible.map((message) => keyOf(message.key)));
       const listTop = list.getBoundingClientRect().top;
       const anchor =
@@ -1031,7 +1124,7 @@ export const component = {
         }
         if (card.element !== cursor) list.insertBefore(card.element, cursor);
         cursor = card.element.nextElementSibling;
-        if (await patchCard(card, message)) changed.push(card.element);
+        if (await patchCard(card, message, byId.get(message.replyTo))) changed.push(card.element);
         if (version !== renderVersion || destroyed) return;
       }
       assign(empty, "hidden", visible.length > 0);

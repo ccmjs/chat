@@ -1,4 +1,4 @@
-/** Chat interface text, accessible names and feedback. Select #labels.en or #labels.de. */
+/** Chat interface text, accessible names and feedback. Select `#labels.en` or `#labels.de`. */
 export const labels = {
   en: {
     lang: "en",
@@ -13,6 +13,11 @@ export const labels = {
     placeholder: "Write a message…",
     message: "Message",
     send: "Send",
+    reply: "Reply",
+    replyingTo: "Reply to {name}",
+    jumpToMessage: "Go to referenced message",
+    sendReply: "Send reply",
+    cancelReply: "Cancel reply",
     edit: "Edit",
     delete: "Delete",
     restore: "Restore",
@@ -74,6 +79,11 @@ export const labels = {
     placeholder: "Schreibe eine Nachricht …",
     message: "Nachricht",
     send: "Senden",
+    reply: "Antworten",
+    replyingTo: "Antwort an {name}",
+    jumpToMessage: "Zur Bezugsnachricht springen",
+    sendReply: "Antwort senden",
+    cancelReply: "Antwort abbrechen",
     edit: "Bearbeiten",
     delete: "Löschen",
     restore: "Wiederherstellen",
@@ -188,6 +198,9 @@ export const commentLabels = {
   },
 };
 
+/** Default reaction palette, in display order. */
+export const emojis = ["👍", "❤️", "😂", "🎉", "🤔", "👀"];
+
 const svg = shapes => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
   stroke-linecap="round" stroke-linejoin="round" focusable="false">${shapes}</svg>`;
 
@@ -195,6 +208,7 @@ const svg = shapes => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor
 export const icons = {
   chat: svg('<path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z"/>'),
   send: svg('<path d="m22 2-7 20-4-9-9-4Z M22 2 11 13"/>'),
+  reply: svg('<path d="m10 5-7 6 7 6 M3 11h10a7 7 0 0 1 7 7"/>'),
   edit: svg('<path d="m16 3 5 5-12 12-6 1 1-6Z M14 5l5 5"/>'),
   delete: svg('<path d="M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7"/>'),
   restore: svg('<path d="M3 4v6h6 M3 10a9 9 0 1 1 1 8 M12 7v5l3 2"/>'),

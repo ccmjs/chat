@@ -48,6 +48,10 @@ export function main(app) {
         <div class="extension-bottom" data-ref="bottom"></div>
         <form class="composer" data-ref="composer" data-on-submit="submitMessage">
           <p class="hint" data-ref="hint"></p>
+          <div class="reply-context" data-ref="replyContext" hidden>
+            <span data-ref="replyLabel"></span>
+            ${views.button(app, labels.cancelReply, "cancel-reply", "close", "icon-button")}
+          </div>
           <div class="input">
             <textarea data-ref="textarea" data-on-input="updateDraft" data-on-keydown="composerKeydown" rows="2" maxlength="${app.maxLength}"
                       placeholder="${labels.placeholder}" aria-label="${labels.message}"></textarea>
@@ -66,9 +70,13 @@ export function main(app) {
 
 export function message(app, message) {
   const element = app.ui.html`
-    <article class="message" data-key="${message.key[2]}">
+    <article class="message" data-key="${message.key[2]}" tabindex="-1">
       <span class="avatar" data-ref="avatar" aria-hidden="true"></span>
       <div class="message-content">
+        <button type="button" class="reply-preview" data-ref="replyPreview" data-on-click="action" data-action="jump-to-message" hidden>
+          <span class="reply-info" data-ref="replyInfo"></span>
+          <span class="reply-excerpt" data-ref="replyExcerpt"></span>
+        </button>
         <div class="meta">
           <strong class="author" data-ref="author"></strong><time data-ref="time"></time>
           <span class="edited" data-ref="edited">${app.labels.edited}</span>
