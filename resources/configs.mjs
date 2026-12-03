@@ -1,5 +1,4 @@
 const server = "https://kless.inf.h-brs.de/api/";
-const root = import.meta.url.startsWith("blob:") ? "././" : new URL("../", import.meta.url).href;
 const chatKey = "lobby";
 const commentKey = "post_1";
 
@@ -13,14 +12,9 @@ export const demo = {
       observe: { chat: chatKey, public: true },
     }],
   },
-  user: ["ccm.instance", root + "libs/user/ccm.user-1.2.0.min.mjs", {
+  user: ["ccm.instance", "././libs/user/ccm.user-1.2.0.min.mjs", {
     url: server,
     registration: true,
-    ui: ["ccm.load", root + "libs/ccm-ui/ccm-ui-1.0.0.min.mjs"],
-    views: ["ccm.load", root + "libs/user/resources/views.mjs"],
-    css: ["ccm.load", root + "libs/user/resources/styles.css"],
-    icons: ["ccm.load", root + "libs/user/resources/content.mjs#icons"],
-    labels: ["ccm.load", root + "libs/user/resources/content.mjs#labels.en"],
   }],
 };
 
@@ -35,7 +29,7 @@ export const comments = {
       observe: { ...demo.data.store[1].observe, chat: commentKey },
     }],
   },
-  labels: ["ccm.load", root + "resources/content.mjs#commentLabels.en"],
-  css: ["ccm.load", [root + "resources/styles.css", root + "resources/comments.css"]],
+  labels: ["ccm.load", "././resources/content.mjs#commentLabels.en"],
+  css: ["ccm.load", ["././resources/styles.css", "././resources/comments.css"]],
   sendOnEnter: false,
 };

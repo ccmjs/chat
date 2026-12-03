@@ -1,5 +1,6 @@
 /**
  * Realtime chat with individually owned messages, reactions and reports.
+ *
  * @author André Kless <andre.kless@web.de>
  * @copyright 2026 André Kless
  * @license MIT
@@ -17,7 +18,7 @@ export const component = {
     data: { store: ["ccm.store", { name: "chat" }], key: "lobby" },
 
     /** Optional user component. Without a logged-in user all mutation APIs reject.
-     * resources/configs.mjs configures the bundled user UI resources for local hosting.
+     * The demo configures the authentication server and enables registration.
      */
     // user: ["ccm.instance", "././libs/user/ccm.user-1.2.0.min.mjs"],
 
@@ -75,32 +76,47 @@ export const component = {
     /** English by default. Select #labels.de for German or supply individual text overrides. */
     labels: ["ccm.load", "././resources/content.mjs#labels.en"],
   },
-  // Resolve local checkout paths against the component URL supplied by ccmjs.
-  // A release build already has absolute URLs in these ccm.load dependencies.
-  ready() {
-    for (const dependency of Object.values(this.config))
-      if (dependency?.[0] === "ccm.load") dependency[1] = resourceURL(dependency[1], this.url);
-  },
   Instance: function () {
-    let store, source, mounted = false, destroyed = false, session = 0, generation = 0;
-    let state = [], refreshing, pendingRefresh = false, refreshTimer, debounceTimer, unsubscribe, renderVersion = 0;
+    let store,
+      source,
+      mounted = false,
+      destroyed = false,
+      session = 0,
+      generation = 0;
+    let state = [],
+      refreshing,
+      pendingRefresh = false,
+      refreshTimer,
+      debounceTimer,
+      unsubscribe,
+      renderVersion = 0;
     let shell, list, composer, textarea, sendButton, hint, status, connection, counter, empty, newer, dialog;
-    let dialogState = null, dialogTrigger = null, dialogSignature = "", userSlot, broadcast;
-    const cards = new Map(), cleanup = [], listeners = new Set();
+    let dialogState = null,
+      dialogTrigger = null,
+      dialogSignature = "",
+      userSlot,
+      broadcast;
+    const cards = new Map(),
+      cleanup = [],
+      listeners = new Set();
     const life = new AbortController();
     this.gui = { busy: false, stale: false, connection: "local", draft: "" };
     /** Stable extension slots and nodes, available after mount; changed nodes arrive in render events. */
     this.dom = {};
 
-    const clone = value => structuredClone(value);
-    const keyOf = key => JSON.stringify(key);
+    const clone = (value) => structuredClone(value);
+    const keyOf = (key) => JSON.stringify(key);
     const focusedElement = () => this.element?.getRootNode().activeElement || globalThis.document?.activeElement;
     const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-    const issue = code => Object.assign(new Error(this.labels[code] || code), { code });
+    const issue = (code) => Object.assign(new Error(this.labels[code] || code), { code });
     const now = () => new Date().toISOString();
-    const uuid = () => globalThis.crypto.randomUUID().replaceAll("-", "").replace(/^[0-9]/, "a");
-    const validPart = value => typeof value === "string" && /^[a-z][a-z0-9_]{0,31}$/.test(value);
-    const ownerOf = actor => `${actor.realm}:${actor.key}`;
+    const uuid = () =>
+      globalThis.crypto
+        .randomUUID()
+        .replaceAll("-", "")
+        .replace(/^[0-9]/, "a");
+    const validPart = (value) => typeof value === "string" && /^[a-z][a-z0-9_]{0,31}$/.test(value);
+    const ownerOf = (actor) => `${actor.realm}:${actor.key}`;
     const actor = () => {
       if (!this.user?.isLoggedIn()) return null;
       const value = this.user.getState();
@@ -121,11 +137,18 @@ export const component = {
       return event;
     };
     /** Subscribe dynamically; returns an unsubscribe function. */
-    this.subscribe = listener => { listeners.add(listener); return () => listeners.delete(listener); };
+    this.subscribe = (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    };
     // An observer exception after commit must never make a successful write look like a failed write.
     const notify = async (type, detail = {}) => {
-      try { await this.emit(type, detail); }
-      catch (error) { console.error("[ccm.chat]", type, error); announce(this.labels.extensionFailed, true); }
+      try {
+        await this.emit(type, detail);
+      } catch (error) {
+        console.error("[ccm.chat]", type, error);
+        announce(this.labels.extensionFailed, true);
+      }
     };
     const fail = async (error, operation) => {
       if (destroyed) return;
@@ -134,14 +157,23 @@ export const component = {
     };
 
     this.init = async () => {
-      const factories = ["main", "message", "icon", "button", "dialogHeading", "editor", "confirmation",
-        "reactionDetails", "reactionGroup", "reactionUser"];
-      const defaultURL = name => resourceURL(component.config[name][1], this.component?.url);
-      if (factories.some(name => this.views?.[name] === undefined))
-        this.views = { ...await this.ccm.load(defaultURL("views")), ...this.views };
+      const factories = [
+        "main",
+        "message",
+        "icon",
+        "button",
+        "dialogHeading",
+        "editor",
+        "confirmation",
+        "reactionDetails",
+        "reactionGroup",
+        "reactionUser",
+      ];
+      if (factories.some((name) => this.views?.[name] === undefined))
+        this.views = { ...(await this.ccm.load(component.config.views[1])), ...this.views };
       for (const name of factories)
         if (typeof this.views[name] !== "function") throw new Error(`views.${name} must be a function.`);
-      const [labels, icons] = await this.ccm.load(defaultURL("labels"), defaultURL("icons"));
+      const [labels, icons] = await this.ccm.load(component.config.labels[1], component.config.icons[1]);
       this.labels = { ...labels, ...this.labels };
       this.icons = { ...icons, ...this.icons };
       this.title ??= this.labels.title;
@@ -150,14 +182,30 @@ export const component = {
         this[name] = { ...component.config[name], ...this[name] };
       store = this.data?.store;
       source = store?.source?.() || {};
-      if (!store?.get || !store?.set || !validPart(this.data?.key)) throw new Error("data needs a store and valid key.");
-      if (!Number.isInteger(this.maxLength) || this.maxLength < 1 || !Number.isInteger(this.conflictRetries) || this.conflictRetries < 1)
+      if (!store?.get || !store?.set || !validPart(this.data?.key))
+        throw new Error("data needs a store and valid key.");
+      if (
+        !Number.isInteger(this.maxLength) ||
+        this.maxLength < 1 ||
+        !Number.isInteger(this.conflictRetries) ||
+        this.conflictRetries < 1
+      )
         throw new Error("maxLength and conflictRetries must be positive integers.");
-      if (![this.refreshInterval, this.refreshDelay, this.scrollThreshold].every(value => Number.isFinite(value) && value >= 0))
+      if (
+        ![this.refreshInterval, this.refreshDelay, this.scrollThreshold].every(
+          (value) => Number.isFinite(value) && value >= 0,
+        )
+      )
         throw new Error("Refresh intervals and scrollThreshold must be non-negative.");
-      if (!Array.isArray(this.emojis) || this.emojis.some(emoji => typeof emoji !== "string" || !emoji || emoji.length > 32))
+      if (
+        !Array.isArray(this.emojis) ||
+        this.emojis.some((emoji) => typeof emoji !== "string" || !emoji || emoji.length > 32)
+      )
         throw new Error("emojis must contain non-empty strings of at most 32 code units.");
-      if (this.user && !["getState", "isLoggedIn", "getToken", "start"].every(name => typeof this.user[name] === "function"))
+      if (
+        this.user &&
+        !["getState", "isLoggedIn", "getToken", "start"].every((name) => typeof this.user[name] === "function")
+      )
         throw new Error("A compatible user component is required.");
       new Intl.DateTimeFormat(this.locale, this.dateFormat);
       permissions({ realm: "ccm", key: "validation" });
@@ -165,10 +213,14 @@ export const component = {
     };
 
     this.ready = async () => {
-      this.gui.connection = source.url ? (store.observe ? store.getConnectionState?.() || "connecting" : "polling") : "local";
+      this.gui.connection = source.url
+        ? store.observe
+          ? store.getConnectionState?.() || "connecting"
+          : "polling"
+        : "local";
       const callbacks = {
         onchange: () => scheduleRefresh(),
-        onconnectionchange: value => {
+        onconnectionchange: (value) => {
           if (destroyed) return;
           this.gui.connection = value;
           renderConnection();
@@ -176,38 +228,50 @@ export const component = {
           // Subscription acknowledgement closes the gap between initial read and observation.
           if (value === "connected") scheduleRefresh();
         },
-        onerror: error => { this.gui.connection = "disconnected"; renderConnection(); void fail(error, "refresh"); },
+        onerror: (error) => {
+          this.gui.connection = "disconnected";
+          renderConnection();
+          void fail(error, "refresh");
+        },
       };
       for (const [name, handler] of Object.entries(callbacks)) {
         const previous = store[name];
-        const wrapper = async value => {
+        const wrapper = async (value) => {
           handler(value);
           if (previous && !(name === "onchange" && previous === store.parent?.start)) await previous(value);
         };
         store[name] = wrapper;
-        cleanup.push(() => { if (store[name] === wrapper) store[name] = previous; });
+        cleanup.push(() => {
+          if (store[name] === wrapper) store[name] = previous;
+        });
       }
       if (this.user?.subscribe) {
-        const listener = type => userChanged(type);
+        const listener = (type) => userChanged(type);
         const subscription = this.user.subscribe(listener);
         unsubscribe = typeof subscription === "function" ? subscription : () => subscription?.delete?.(listener);
       } else if (this.user) {
         const listener = ({ type }) => userChanged(type);
         this.user.extensions = [].concat(this.user.extensions || [], listener);
-        unsubscribe = () => { this.user.extensions = this.user.extensions.filter(item => item !== listener); };
+        unsubscribe = () => {
+          this.user.extensions = this.user.extensions.filter((item) => item !== listener);
+        };
       }
       await this.emit("ready");
     };
 
-    const userChanged = type => {
+    const userChanged = (type) => {
       if (destroyed || !["login", "logout", "register", "deleteAccount"].includes(type)) return;
-      session++; generation++;
+      session++;
+      generation++;
       this.gui.draft = "";
       if (textarea) textarea.value = "";
       closeDialog();
       // Remove previously authorized data immediately; even a failed anonymous refresh must not retain it.
       state = [];
-      if (source.url && store.observe) { store.close?.(); store.connect?.(); }
+      if (source.url && store.observe) {
+        store.close?.();
+        store.connect?.();
+      }
       void render();
       scheduleRefresh();
       void notify("user", { user: actor() });
@@ -217,10 +281,21 @@ export const component = {
       if (destroyed) throw issue("unavailable");
       await this.emit("before-start");
       if (!mounted) {
-        mount(); mounted = true;
-        for (const event of ["focus", "online"]) window.addEventListener(event, scheduleRefresh, { signal: life.signal });
-        document.addEventListener("visibilitychange", () => { if (!document.hidden) scheduleRefresh(); }, { signal: life.signal });
-        if (this.refreshInterval) refreshTimer = setInterval(() => { if (!document.hidden) scheduleRefresh(); }, this.refreshInterval);
+        mount();
+        mounted = true;
+        for (const event of ["focus", "online"])
+          window.addEventListener(event, scheduleRefresh, { signal: life.signal });
+        document.addEventListener(
+          "visibilitychange",
+          () => {
+            if (!document.hidden) scheduleRefresh();
+          },
+          { signal: life.signal },
+        );
+        if (this.refreshInterval)
+          refreshTimer = setInterval(() => {
+            if (!document.hidden) scheduleRefresh();
+          }, this.refreshInterval);
         if (source.name && !source.url && globalThis.BroadcastChannel) {
           broadcast = new BroadcastChannel(`ccm-chat:${source.name}:${this.data.key}`);
           broadcast.onmessage = scheduleRefresh;
@@ -228,7 +303,9 @@ export const component = {
         if (this.user && this.showUser) {
           userSlot.append(this.user.host);
           // Optional autoLogin must not block the anonymous history.
-          Promise.resolve(this.user.start()).catch(error => { if (error.name !== "AbortError") void fail(error, "user"); });
+          Promise.resolve(this.user.start()).catch((error) => {
+            if (error.name !== "AbortError") void fail(error, "user");
+          });
         }
         await notify("mount", { dom: this.dom });
       }
@@ -239,14 +316,22 @@ export const component = {
     const scheduleRefresh = () => {
       if (destroyed) return;
       clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => { void this.refresh().catch(() => {}); }, this.refreshDelay);
+      debounceTimer = setTimeout(() => {
+        void this.refresh().catch(() => {});
+      }, this.refreshDelay);
     };
 
     /** Read current records; reconcile keyed nodes without remounting the composer or the user component. */
     this.refresh = async () => {
       if (destroyed) return;
-      if (this.gui.busy) { pendingRefresh = true; return; }
-      if (refreshing) { pendingRefresh = true; return refreshing; }
+      if (this.gui.busy) {
+        pendingRefresh = true;
+        return;
+      }
+      if (refreshing) {
+        pendingRefresh = true;
+        return refreshing;
+      }
       if (source.url && store.observe && store.getConnectionState?.() === "disconnected") store.connect?.();
       const version = ++generation;
       refreshing = (async () => {
@@ -266,54 +351,98 @@ export const component = {
           throw error;
         } finally {
           refreshing = null;
-          if (pendingRefresh && !this.gui.busy) { pendingRefresh = false; scheduleRefresh(); }
+          if (pendingRefresh && !this.gui.busy) {
+            pendingRefresh = false;
+            scheduleRefresh();
+          }
         }
       })();
       return refreshing;
     };
 
     /** Detached public state; private archives and authentication tokens never appear here. */
-    this.getValue = () => ({ messages: clone(messages()), reactions: clone(state.filter(r => r.kind === "reactions")),
-      reports: clone(state.filter(r => r.kind === "reports")) });
-    const messages = () => state.filter(r => r.kind === "message").sort((a, b) =>
-      a.createdAt.localeCompare(b.createdAt) || keyOf(a.key).localeCompare(keyOf(b.key)));
+    this.getValue = () => ({
+      messages: clone(messages()),
+      reactions: clone(state.filter((r) => r.kind === "reactions")),
+      reports: clone(state.filter((r) => r.kind === "reports")),
+    });
+    const messages = () =>
+      state
+        .filter((r) => r.kind === "message")
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || keyOf(a.key).localeCompare(keyOf(b.key)));
     const recordKey = (kind, person) => [this.data.key, kind, person.realm, person.key];
-    const validRecord = record => {
-      if (!record || record.chat !== this.data.key || record.public !== true || !record.author ||
-          !validPart(record.author.realm) || !validPart(record.author.key) ||
-          record._?.owner !== ownerOf(record.author) || typeof record.author.name !== "string") return false;
-      if (record.kind === "message") return Array.isArray(record.key) && record.key.length === 3 &&
-        record.key[0] === this.data.key && record.key[1] === "message" && validPart(record.key[2]) &&
-        typeof record.text === "string" && Number.isFinite(Date.parse(record.createdAt)) &&
-        typeof record.deleted === "boolean" && Number.isInteger(record.revision);
-      if (!["reactions", "reports"].includes(record.kind) || !equal(record.key, recordKey(record.kind, record.author))) return false;
-      return Array.isArray(record.entries) && record.entries.every(entry => typeof entry.message === "string" &&
-        (record.kind !== "reactions" || (typeof entry.emoji === "string" && entry.emoji.length > 0 && entry.emoji.length <= 32)));
+    const validRecord = (record) => {
+      if (
+        !record ||
+        record.chat !== this.data.key ||
+        record.public !== true ||
+        !record.author ||
+        !validPart(record.author.realm) ||
+        !validPart(record.author.key) ||
+        record._?.owner !== ownerOf(record.author) ||
+        typeof record.author.name !== "string"
+      )
+        return false;
+      if (record.kind === "message")
+        return (
+          Array.isArray(record.key) &&
+          record.key.length === 3 &&
+          record.key[0] === this.data.key &&
+          record.key[1] === "message" &&
+          validPart(record.key[2]) &&
+          typeof record.text === "string" &&
+          Number.isFinite(Date.parse(record.createdAt)) &&
+          typeof record.deleted === "boolean" &&
+          Number.isInteger(record.revision)
+        );
+      if (!["reactions", "reports"].includes(record.kind) || !equal(record.key, recordKey(record.kind, record.author)))
+        return false;
+      return (
+        Array.isArray(record.entries) &&
+        record.entries.every(
+          (entry) =>
+            typeof entry.message === "string" &&
+            (record.kind !== "reactions" ||
+              (typeof entry.emoji === "string" && entry.emoji.length > 0 && entry.emoji.length <= 32)),
+        )
+      );
     };
     const permissions = (person, privateRecord = false) => {
       const read = privateRecord ? "owner" : this.permissions.read;
       if (typeof read !== "string" || !/^(all|realm|owner|[a-z][a-z0-9_]{0,31}:[a-z][a-z0-9_]{0,31})$/.test(read))
         throw new Error("permissions.read must be all, realm, owner or realm:group.");
       const result = { owner: ownerOf(person), access: { get: read, set: "owner", del: "owner" } };
-      if (!privateRecord && this.permissions.readers?.length) result.grants = this.permissions.readers.map(reader => {
-        if (!reader || (Boolean(reader.user) === Boolean(reader.group)) ||
-            !/^[a-z][a-z0-9_]{0,31}:[a-z][a-z0-9_]{0,31}$/.test(reader.user || reader.group)) throw new Error("Invalid permissions.readers entry.");
-        return { ...(reader.user ? { user: reader.user } : { group: reader.group }), allow: ["get"] };
-      });
+      if (!privateRecord && this.permissions.readers?.length)
+        result.grants = this.permissions.readers.map((reader) => {
+          if (
+            !reader ||
+            Boolean(reader.user) === Boolean(reader.group) ||
+            !/^[a-z][a-z0-9_]{0,31}:[a-z][a-z0-9_]{0,31}$/.test(reader.user || reader.group)
+          )
+            throw new Error("Invalid permissions.readers entry.");
+          return { ...(reader.user ? { user: reader.user } : { group: reader.group }), allow: ["get"] };
+        });
       return result;
     };
-    const newRecord = (kind, key, person, privateRecord = false) => ({ key, chat: this.data.key, kind,
-      public: !privateRecord, author: clone(person), _: permissions(person, privateRecord), revision: 0 });
+    const newRecord = (kind, key, person, privateRecord = false) => ({
+      key,
+      chat: this.data.key,
+      kind,
+      public: !privateRecord,
+      author: clone(person),
+      _: permissions(person, privateRecord),
+      revision: 0,
+    });
 
-    this.send = text => mutate("send", { text });
+    this.send = (text) => mutate("send", { text });
     this.edit = (key, text, revision) => mutate("edit", { key, text, revision });
     this.delete = (key, revision) => mutate("delete", { key, revision });
-    this.restore = key => mutate("restore", { key });
+    this.restore = (key) => mutate("restore", { key });
     /** Explicit target state makes retries idempotent; omit active to toggle against current state. */
     this.react = (key, emoji, active) => mutate("react", { key, emoji, active });
     this.report = (key, active = true) => mutate("report", { key, active });
 
-    const validateText = text => {
+    const validateText = (text) => {
       if (typeof text !== "string" || !text.trim() || text.length > this.maxLength) throw issue("invalidText");
       return text.trim();
     };
@@ -325,12 +454,28 @@ export const component = {
     const writer = async (person, version) => {
       if (!source.url) return store;
       const check = () => assertSession(version, person);
-      return this.ccm.store({ ...source, user: {
-        isLoggedIn: () => { check(); return this.user.isLoggedIn(); },
-        getToken: () => { check(); return this.user.getToken(); },
-        login: async () => { check(); await this.user.login(); check(); },
-        logout: () => { check(); return this.user.logout(); },
-      } });
+      return this.ccm.store({
+        ...source,
+        user: {
+          isLoggedIn: () => {
+            check();
+            return this.user.isLoggedIn();
+          },
+          getToken: () => {
+            check();
+            return this.user.getToken();
+          },
+          login: async () => {
+            check();
+            await this.user.login();
+            check();
+          },
+          logout: () => {
+            check();
+            return this.user.logout();
+          },
+        },
+      });
     };
     const put = async (target, next, before, person, version) => {
       assertSession(version, person);
@@ -341,12 +486,14 @@ export const component = {
 
     const mutate = async (type, input) => {
       if (this.gui.busy) throw issue("busy");
-      const person = actor(), version = session;
+      const person = actor(),
+        version = session;
       if (!person) throw issue("signIn");
       if (destroyed) throw issue("unavailable");
       const feature = { react: "reactions", report: "reports" }[type] || type;
       if (type !== "send" && !this.features[feature]) throw issue("disabled");
-      this.gui.busy = true; generation++;
+      this.gui.busy = true;
+      generation++;
       updateComposer();
       let committed = false;
       try {
@@ -359,13 +506,15 @@ export const component = {
         const target = await writer(person, version);
         const mutation = uuid();
         const work = () => execute(target, type, input, person, version, mutation);
-        const saved = !source.url && source.name
-          ? await (globalThis.navigator?.locks ? navigator.locks.request(`ccm-chat:${source.name}:${this.data.key}`, work)
-            : Promise.reject(new Error("Local multi-tab writes require the Web Locks API.")))
-          : await work();
+        const saved =
+          !source.url && source.name
+            ? await (globalThis.navigator?.locks
+                ? navigator.locks.request(`ccm-chat:${source.name}:${this.data.key}`, work)
+                : Promise.reject(new Error("Local multi-tab writes require the Web Locks API.")))
+            : await work();
         committed = true;
         if (!destroyed && version === session) {
-          if (saved) state = [...state.filter(record => !equal(record.key, saved.key)), saved];
+          if (saved) state = [...state.filter((record) => !equal(record.key, saved.key)), saved];
           await render(type === "send");
           announce(this.labels.saved);
           await notify(type, { record: clone(saved), input: clone(input), user: clone(person) });
@@ -392,8 +541,16 @@ export const component = {
         let before, next;
         if (type === "send") {
           before = null;
-          next = { ...newRecord("message", sendKey, person), text: input.text, createdAt: timestamp,
-            updatedAt: timestamp, editedAt: null, deletedAt: null, deleted: false, archive: null };
+          next = {
+            ...newRecord("message", sendKey, person),
+            text: input.text,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            editedAt: null,
+            deletedAt: null,
+            deleted: false,
+            archive: null,
+          };
         } else {
           const message = requireMessage(await target.get(input.key), input.key);
           assertSession(version, person);
@@ -401,23 +558,47 @@ export const component = {
             if (!isOwner(message, person)) throw issue("forbidden");
             if (input.revision !== undefined && input.revision !== message.revision) throw issue("conflict");
             if ((type === "restore") !== message.deleted) throw issue("unavailable");
-            before = message; next = clone(message);
-            if (type === "edit") { next.text = input.text; next.editedAt = timestamp; }
+            before = message;
+            next = clone(message);
+            if (type === "edit") {
+              next.text = input.text;
+              next.editedAt = timestamp;
+            }
             if (type === "delete") {
               // A unique owner-only backup prevents concurrent deletes from overwriting each other's restore text.
               const archiveKey = [this.data.key, "archive", uuid()];
-              const archive = { ...newRecord("archive", archiveKey, person, true), message: clone(message.key),
-                text: message.text, createdAt: timestamp, mutation: uuid() };
+              const archive = {
+                ...newRecord("archive", archiveKey, person, true),
+                message: clone(message.key),
+                text: message.text,
+                createdAt: timestamp,
+                mutation: uuid(),
+              };
               await put(target, archive, null, person, version);
-              next.text = ""; next.deleted = true; next.deletedAt = timestamp; next.archive = archiveKey;
+              next.text = "";
+              next.deleted = true;
+              next.deletedAt = timestamp;
+              next.archive = archiveKey;
             }
             if (type === "restore") {
-              if (!Array.isArray(message.archive)) throw issue("archiveMissing");
-              const archive = await target.get(message.archive);
-              if (!archive || archive.kind !== "archive" || archive.public !== false || !isOwner(archive, person) ||
-                  archive.chat !== this.data.key || !equal(archive.message, message.key) || typeof archive.text !== "string")
+              if (!Array.isArray(message.archive) || message.archive.length !== 3 ||
+                message.archive[0] !== this.data.key || message.archive[1] !== "archive" || !validPart(message.archive[2]))
                 throw issue("archiveMissing");
-              next.text = archive.text; next.deleted = false; next.deletedAt = null; next.archive = null;
+              const archive = await target.get(message.archive);
+              if (
+                !archive ||
+                archive.kind !== "archive" ||
+                archive.public !== false ||
+                !isOwner(archive, person) ||
+                archive.chat !== this.data.key ||
+                !equal(archive.message, message.key) ||
+                typeof archive.text !== "string"
+              )
+                throw issue("archiveMissing");
+              next.text = archive.text;
+              next.deleted = false;
+              next.deletedAt = null;
+              next.archive = null;
             }
           } else {
             if (message.deleted) throw issue("unavailable");
@@ -427,17 +608,26 @@ export const component = {
             if (before && (!validRecord(before) || !isOwner(before, person))) throw issue("invalidData");
             next = before ? clone(before) : { ...newRecord(kind, key, person), entries: [] };
             const id = message.key[2];
-            const matches = entry => entry.message === id && (type !== "react" || entry.emoji === input.emoji);
+            const matches = (entry) => entry.message === id && (type !== "react" || entry.emoji === input.emoji);
             if (chosenActive === undefined) chosenActive = !next.entries.some(matches);
             if (typeof chosenActive !== "boolean") throw issue("invalidData");
-            next.entries = next.entries.filter(entry => !matches(entry));
-            if (chosenActive) next.entries.push({ message: id, ...(type === "react" ? { emoji: input.emoji } : {}), createdAt: timestamp });
+            next.entries = next.entries.filter((entry) => !matches(entry));
+            if (chosenActive)
+              next.entries.push({
+                message: id,
+                ...(type === "react" ? { emoji: input.emoji } : {}),
+                createdAt: timestamp,
+              });
             next.author = clone(person);
           }
         }
-        next.updatedAt = timestamp; next.revision++; next.mutation = mutation;
-        try { return await put(target, next, before, person, version); }
-        catch (error) {
+        next.updatedAt = timestamp;
+        next.revision++;
+        next.mutation = mutation;
+        let saved;
+        try {
+          saved = await put(target, next, before, person, version);
+        } catch (error) {
           // Intent-based retry merges concurrent reactions/reports from another tab of the same account.
           if (source.url && error.status === 409) {
             if (["edit", "delete", "restore"].includes(type)) throw issue("conflict");
@@ -445,18 +635,39 @@ export const component = {
           }
           // A lost HTTP response can follow a successful commit. Verify its unique mutation before reporting failure.
           assertSession(version, person);
-          try { const saved = await target.get(next.key); if (saved?.mutation === mutation) return saved; } catch { /* surface original error */ }
-          throw error;
+          try {
+            saved = await target.get(next.key);
+          } catch {
+            /* surface original error */
+          }
+          if (saved?.mutation !== mutation) throw error;
         }
+        if (type === "restore") {
+          // Each deletion has a fresh archive key, even if another tab deletes the message again.
+          try {
+            assertSession(version, person);
+            await target.del(before.archive);
+          } catch (error) {
+            if (!destroyed && version === session)
+              await notify("error", { error, operation: "archive-cleanup", archive: clone(before.archive) });
+          }
+        }
+        return saved;
       }
       throw issue("conflict");
     };
 
     this.destroy = async () => {
       if (destroyed) return;
-      destroyed = true; generation++; session++;
-      clearInterval(refreshTimer); clearTimeout(debounceTimer);
-      life.abort(); unsubscribe?.(); cleanup.forEach(callback => callback()); broadcast?.close();
+      destroyed = true;
+      generation++;
+      session++;
+      clearInterval(refreshTimer);
+      clearTimeout(debounceTimer);
+      life.abort();
+      unsubscribe?.();
+      cleanup.forEach((callback) => callback());
+      broadcast?.close();
       closeDialog();
       // Only close the dependency owned by this instance, never a caller's shared accessor.
       if (store?.parent === this) store.close?.();
@@ -467,10 +678,13 @@ export const component = {
     /* UI: retain view references and patch only changed regions. */
     const announce = (message, error = false) => {
       if (!status) return;
-      assign(status, "textContent", message); status.classList.toggle("error", error);
+      assign(status, "textContent", message);
+      status.classList.toggle("error", error);
       attribute(status, "role", error ? "alert" : "status");
     };
-    const assign = (element, name, value) => { if (element[name] !== value) element[name] = value; };
+    const assign = (element, name, value) => {
+      if (element[name] !== value) element[name] = value;
+    };
     const attribute = (element, name, value) => {
       if (element.getAttribute(name) !== value) element.setAttribute(name, value);
     };
@@ -484,24 +698,38 @@ export const component = {
         try {
           let saved;
           switch (action) {
-            case "send": return composer.requestSubmit();
+            case "send":
+              return composer.requestSubmit();
             case "newer":
               return scrollToLatest();
             case "refresh":
-              if (source.url && store.observe && this.gui.connection !== "connected") { store.close?.(); store.connect?.(); }
+              if (source.url && store.observe && this.gui.connection !== "connected") {
+                store.close?.();
+                store.connect?.();
+              }
               await this.refresh();
               return announce(this.labels.updated);
-            case "reactions": return this.showReactions(key);
-            case "edit": case "delete": case "report": return openMessageDialog(action, key);
-            case "restore": await this.restore(key); return;
-            case "unreport": await this.report(key, false); return;
-            case "close": return closeDialog();
+            case "reactions":
+              return this.showReactions(key);
+            case "edit":
+            case "delete":
+            case "report":
+              return openMessageDialog(action, key);
+            case "restore":
+              await this.restore(key);
+              return;
+            case "unreport":
+              await this.report(key, false);
+              return;
+            case "close":
+              return closeDialog();
             case "react":
               if (active?.type === "reactions")
                 await this.react(active.key, button.dataset.emoji, button.getAttribute("aria-pressed") !== "true");
               return;
             case "save":
-              if (active?.type === "edit") saved = await this.edit(active.key, dialog.querySelector("textarea").value, active.revision);
+              if (active?.type === "edit")
+                saved = await this.edit(active.key, dialog.querySelector("textarea").value, active.revision);
               break;
             case "confirm-delete":
               if (active?.type === "delete") saved = await this.delete(active.key, active.revision);
@@ -511,40 +739,50 @@ export const component = {
               break;
           }
           if (saved && dialogState === active) closeDialog();
-        } catch { /* ccm-ui does not await handlers. Mutations and refresh announce failures. */ }
+        } catch {
+          /* ccm-ui does not await handlers. Mutations and refresh announce failures. */
+        }
       },
       updateDraft: () => {
         this.gui.draft = textarea.value;
         updateComposer();
       },
-      composerKeydown: event => {
+      composerKeydown: (event) => {
         if (this.sendOnEnter && event.key === "Enter" && !event.shiftKey && !event.isComposing && !event.repeat) {
           event.preventDefault();
           if (!sendButton.disabled) composer.requestSubmit();
         }
       },
-      submitMessage: event => {
+      submitMessage: (event) => {
         event.preventDefault();
         if (sendButton.disabled || destroyed) return;
-        const draft = textarea.value, version = session;
-        void this.send(draft).then(saved => {
-          if (saved && version === session && textarea.value === draft) {
-            textarea.value = ""; this.gui.draft = ""; updateComposer(); textarea.focus();
-          }
-        }).catch(() => {});
+        const draft = textarea.value,
+          version = session;
+        void this.send(draft)
+          .then((saved) => {
+            if (saved && version === session && textarea.value === draft) {
+              textarea.value = "";
+              this.gui.draft = "";
+              updateComposer();
+              textarea.focus();
+            }
+          })
+          .catch(() => {});
       },
-      scrollHistory: () => { if (nearLatest()) newer.hidden = true; },
-      cancelDialog: event => {
+      scrollHistory: () => {
+        if (nearLatest()) newer.hidden = true;
+      },
+      cancelDialog: (event) => {
         event.preventDefault();
         if (!this.gui.busy) closeDialog();
       },
-      dialogBackdrop: event => {
+      dialogBackdrop: (event) => {
         if (event.target === dialog && !this.gui.busy) closeDialog();
       },
     };
 
     // Bind only fresh view roots, before mounting child components or adding dynamic controls.
-    const bindView = element => {
+    const bindView = (element) => {
       this.ui.bind(element, this);
       return element;
     };
@@ -552,7 +790,21 @@ export const component = {
 
     const mount = () => {
       const parts = this.views.main(this);
-      ({ shell, list, composer, textarea, sendButton, hint, status, connection, counter, empty, newer, dialog, userSlot } = parts);
+      ({
+        shell,
+        list,
+        composer,
+        textarea,
+        sendButton,
+        hint,
+        status,
+        connection,
+        counter,
+        empty,
+        newer,
+        dialog,
+        userSlot,
+      } = parts);
       const { top, bottom } = parts;
       for (const [key, value] of Object.entries(this.theme || {}))
         if (/^[a-z][a-z0-9-]*$/.test(key)) shell.style.setProperty(`--chat-${key}`, String(value));
@@ -565,9 +817,13 @@ export const component = {
         cleanup.push(() => overrides.remove());
       }
       this.dom = { shell, history: list, composer, textarea, dialog, top, bottom, user: userSlot };
-      updateComposer(); renderConnection(); announce(this.labels.loading);
+      updateComposer();
+      renderConnection();
+      announce(this.labels.loading);
     };
-    const nearLatest = () => (this.newestFirst ? list.scrollTop : list.scrollHeight - list.clientHeight - list.scrollTop) <= this.scrollThreshold;
+    const nearLatest = () =>
+      (this.newestFirst ? list.scrollTop : list.scrollHeight - list.clientHeight - list.scrollTop) <=
+      this.scrollThreshold;
     const scrollToLatest = () => {
       list.scrollTop = this.newestFirst ? 0 : list.scrollHeight;
       newer.hidden = true;
@@ -580,10 +836,15 @@ export const component = {
       assign(textarea.parentElement, "hidden", !person);
       assign(counter, "hidden", !person);
       assign(counter, "textContent", `${textarea.value.length} / ${this.maxLength} ${this.labels.counter}`);
-      assign(sendButton, "disabled", !person || this.gui.busy || !textarea.value.trim() || textarea.value.length > this.maxLength);
+      assign(
+        sendButton,
+        "disabled",
+        !person || this.gui.busy || !textarea.value.trim() || textarea.value.length > this.maxLength,
+      );
       // Keep drafts editable while saving; clear only the exact submitted draft after confirmation.
       attribute(composer, "aria-busy", String(this.gui.busy));
-      if (dialog) for (const control of dialog.querySelectorAll("button, textarea")) assign(control, "disabled", this.gui.busy);
+      if (dialog)
+        for (const control of dialog.querySelectorAll("button, textarea")) assign(control, "disabled", this.gui.busy);
     };
     const renderConnection = () => {
       if (!connection) return;
@@ -592,73 +853,96 @@ export const component = {
       attribute(connection, "data-state", value);
     };
 
-    const reactionGroups = message => {
+    const reactionGroups = (message) => {
       const groups = new Map();
-      for (const record of state.filter(record => record.kind === "reactions")) {
-        for (const emoji of new Set(record.entries.filter(entry => entry.message === message.key[2]).map(entry => entry.emoji))) {
+      for (const record of state.filter((record) => record.kind === "reactions")) {
+        for (const emoji of new Set(
+          record.entries.filter((entry) => entry.message === message.key[2]).map((entry) => entry.emoji),
+        )) {
           if (!groups.has(emoji)) groups.set(emoji, []);
           groups.get(emoji).push(clone(record.author));
         }
       }
-      return [...groups].map(([emoji, users]) => ({ emoji, users: users.sort((a, b) => ownerOf(a).localeCompare(ownerOf(b))) }));
+      return [...groups].map(([emoji, users]) => ({
+        emoji,
+        users: users.sort((a, b) => ownerOf(a).localeCompare(ownerOf(b))),
+      }));
     };
-    const reportsFor = message => state.filter(record => record.kind === "reports" &&
-      record.entries.some(entry => entry.message === message.key[2]));
+    const reportsFor = (message) =>
+      state.filter(
+        (record) => record.kind === "reports" && record.entries.some((entry) => entry.message === message.key[2]),
+      );
     /** Details remain readable for anonymous visitors. */
-    this.getReactions = key => {
-      const message = state.find(record => record.kind === "message" && equal(record.key, key));
+    this.getReactions = (key) => {
+      const message = state.find((record) => record.kind === "message" && equal(record.key, key));
       return message && !message.deleted ? reactionGroups(message) : [];
     };
 
     // Each subregion has its own signature. A reaction never replaces text, metadata, actions or extension nodes.
     const patchCard = async (card, message) => {
-      const person = actor(), groups = message.deleted ? [] : reactionGroups(message);
-      const reports = reportsFor(message), ownReport = reports.some(record => isOwner(record, person));
+      const person = actor(),
+        groups = message.deleted ? [] : reactionGroups(message);
+      const reports = reportsFor(message),
+        ownReport = reports.some((record) => isOwner(record, person));
       const changed = [];
       const patch = (name, value, apply) => {
         const signature = JSON.stringify(value);
         if (card.signatures[name] === signature) return;
-        card.signatures[name] = signature; apply(); changed.push(name);
+        card.signatures[name] = signature;
+        apply();
+        changed.push(name);
       };
       patch("meta", [message.author, message.createdAt, message.editedAt, message.deleted], () => {
         assign(card.author, "textContent", message.author.name);
         assign(card.author, "title", ownerOf(message.author));
         assign(card.avatar, "textContent", [...message.author.name.trim()][0]?.toLocaleUpperCase() || "?");
         assign(card.time, "dateTime", message.createdAt);
-        assign(card.time, "textContent", new Intl.DateTimeFormat(this.locale, this.dateFormat).format(new Date(message.createdAt)));
+        assign(
+          card.time,
+          "textContent",
+          new Intl.DateTimeFormat(this.locale, this.dateFormat).format(new Date(message.createdAt)),
+        );
         assign(card.time, "title", new Date(message.createdAt).toLocaleString(this.locale));
         assign(card.edited, "hidden", !message.editedAt || message.deleted);
       });
       patch("body", [message.deleted, message.text], () => {
         card.body.replaceChildren();
-        if (message.deleted) card.body.append(this.views.icon(this, "delete"), document.createTextNode(this.labels.deleted));
+        if (message.deleted)
+          card.body.append(this.views.icon(this, "delete"), document.createTextNode(this.labels.deleted));
         else card.body.textContent = message.text;
         card.body.classList.toggle("deleted", message.deleted);
       });
       patch("report", [message.deleted, reports.length], () => {
         card.flag.hidden = message.deleted || !reports.length;
-        card.flag.replaceChildren(this.views.icon(this, "report"), document.createTextNode(`${this.labels.reported} (${reports.length})`));
+        card.flag.replaceChildren(
+          this.views.icon(this, "report"),
+          document.createTextNode(`${this.labels.reported} (${reports.length})`),
+        );
         card.flag.title = this.labels.reportHint;
         card.element.classList.toggle("reported", !message.deleted && reports.length > 0);
       });
       patch("reactions", [groups, person && ownerOf(person), this.features.reactions], () => {
-        const chips = new Map([...card.reactions.children].map(chip => [chip.dataset.emoji, chip]));
+        const chips = new Map([...card.reactions.children].map((chip) => [chip.dataset.emoji, chip]));
         const retained = new Set();
         let cursor = card.reactions.firstElementChild;
         for (const group of groups) {
-          const own = Boolean(person && group.users.some(user => ownerOf(user) === ownerOf(person)));
-          const label = `${group.emoji} ${group.users.length} · ${group.users.map(user => user.name).join(", ")}`;
+          const own = Boolean(person && group.users.some((user) => ownerOf(user) === ownerOf(person)));
+          const label = `${group.emoji} ${group.users.length} · ${group.users.map((user) => user.name).join(", ")}`;
           const chip = chips.get(group.emoji) || createButton(label, "reactions", null, "reaction-chip");
-          attribute(chip, "data-emoji", group.emoji); attribute(chip, "aria-label", label);
-          assign(chip, "title", label); assign(chip, "textContent", `${group.emoji} ${group.users.length}`);
+          attribute(chip, "data-emoji", group.emoji);
+          attribute(chip, "aria-label", label);
+          assign(chip, "title", label);
+          assign(chip, "textContent", `${group.emoji} ${group.users.length}`);
           chip.classList.toggle("own", own);
           if (chip !== cursor) card.reactions.insertBefore(chip, cursor);
-          cursor = chip.nextElementSibling; retained.add(chip);
+          cursor = chip.nextElementSibling;
+          retained.add(chip);
         }
-        for (const chip of chips.values()) if (!retained.has(chip)) {
-          if (focusedElement() === chip) list.focus({ preventScroll: true });
-          chip.remove();
-        }
+        for (const chip of chips.values())
+          if (!retained.has(chip)) {
+            if (focusedElement() === chip) list.focus({ preventScroll: true });
+            chip.remove();
+          }
       });
       patch("actions", [message.deleted, isOwner(message, person), Boolean(person), this.features], () => {
         const focusLabel = card.actions.contains(focusedElement()) ? focusedElement().getAttribute("aria-label") : null;
@@ -669,7 +953,8 @@ export const component = {
           if (isOwner(message, person) && this.features.restore)
             card.actions.append(createButton(this.labels.restore, "restore", "restore", "icon-button"));
         } else {
-          if (this.features.reactions) card.actions.append(createButton(this.labels.reaction, "reactions", "reaction", "icon-button"));
+          if (this.features.reactions)
+            card.actions.append(createButton(this.labels.reaction, "reactions", "reaction", "icon-button"));
           if (isOwner(message, person) && this.features.edit)
             card.actions.append(createButton(this.labels.edit, "edit", "edit", "icon-button"));
           if (isOwner(message, person) && this.features.delete)
@@ -679,37 +964,58 @@ export const component = {
             card.actions.append(card.reportButton);
           }
         }
-        if (focusLabel) [...card.actions.children].find(child => child.getAttribute("aria-label") === focusLabel)?.focus({ preventScroll: true });
+        if (focusLabel)
+          [...card.actions.children]
+            .find((child) => child.getAttribute("aria-label") === focusLabel)
+            ?.focus({ preventScroll: true });
       });
       if (card.reportButton) {
-        const action = ownReport ? "unreport" : "report", label = this.labels[action];
-        if ((card.reportButton.dataset.action !== action || card.reportButton.title !== label) && !changed.includes("actions"))
+        const action = ownReport ? "unreport" : "report",
+          label = this.labels[action];
+        if (
+          (card.reportButton.dataset.action !== action || card.reportButton.title !== label) &&
+          !changed.includes("actions")
+        )
           changed.push("actions");
         attribute(card.reportButton, "data-action", action);
         assign(card.reportButton, "title", label);
         attribute(card.reportButton, "aria-label", label);
         card.reportButton.classList.toggle("flagged", ownReport);
       }
-      if (changed.length) await notify("render-message", { message: clone(message), element: card.element,
-        slot: card.extension, changed });
+      if (changed.length)
+        await notify("render-message", {
+          message: clone(message),
+          element: card.element,
+          slot: card.extension,
+          changed,
+        });
       return changed.length > 0;
     };
 
     const render = async (forceLatest = false) => {
       if (!list || destroyed) return;
       const version = ++renderVersion;
-      const followLatest = forceLatest || nearLatest(), scroll = list.scrollTop, visible = messages();
+      const followLatest = forceLatest || nearLatest(),
+        scroll = list.scrollTop,
+        visible = messages();
       if (this.newestFirst) visible.reverse();
-      const ids = new Set(visible.map(message => keyOf(message.key)));
+      const ids = new Set(visible.map((message) => keyOf(message.key)));
       const listTop = list.getBoundingClientRect().top;
-      const anchor = !followLatest && Array.from(list.children).find(element =>
-        element !== empty && element.getBoundingClientRect().bottom > listTop);
+      const anchor =
+        !followLatest &&
+        Array.from(list.children).find(
+          (element) => element !== empty && element.getBoundingClientRect().bottom > listTop,
+        );
       const anchorTop = anchor && anchor.getBoundingClientRect().top;
-      const changed = [], removed = [];
-      for (const [key, card] of cards) if (!ids.has(key)) {
-        if (card.element.contains(focusedElement())) list.focus({ preventScroll: true });
-        card.element.remove(); cards.delete(key); removed.push(key);
-      }
+      const changed = [],
+        removed = [];
+      for (const [key, card] of cards)
+        if (!ids.has(key)) {
+          if (card.element.contains(focusedElement())) list.focus({ preventScroll: true });
+          card.element.remove();
+          cards.delete(key);
+          removed.push(key);
+        }
       let cursor = list.firstElementChild;
       let added = false;
       for (const message of visible) {
@@ -736,16 +1042,23 @@ export const component = {
         if (added) newer.hidden = false;
       }
       if (!status.classList.contains("error")) announce("");
-      updateComposer(); renderConnection();
+      updateComposer();
+      renderConnection();
       if (dialogState?.type === "reactions") updateReactionDialog();
       if (changed.length || removed.length) await notify("render", { changed, removed, dom: this.dom });
     };
 
-    const currentMessage = key => requireMessage(state.find(record => equal(record.key, key)), key);
+    const currentMessage = (key) =>
+      requireMessage(
+        state.find((record) => equal(record.key, key)),
+        key,
+      );
     const openDialog = (title, type, message) => {
       if (this.gui.busy) return false;
-      closeDialog(); dialogTrigger = focusedElement();
-      dialogState = { type, key: clone(message.key), revision: message.revision }; dialogSignature = "";
+      closeDialog();
+      dialogTrigger = focusedElement();
+      dialogState = { type, key: clone(message.key), revision: message.revision };
+      dialogSignature = "";
       dialog.replaceChildren(this.views.dialogHeading(this, title));
       dialog.setAttribute("aria-label", title);
       dialog.showModal();
@@ -756,7 +1069,9 @@ export const component = {
     };
     const closeDialog = () => {
       if (!dialogState) return;
-      dialog?.close(); dialogState = null; dialogSignature = "";
+      dialog?.close();
+      dialogState = null;
+      dialogSignature = "";
       if (dialogTrigger?.isConnected) dialogTrigger.focus({ preventScroll: true });
       dialogTrigger = null;
     };
@@ -767,7 +1082,7 @@ export const component = {
       else this.views.confirmation(this, dialog, type);
       bindDialogContents();
     };
-    this.showReactions = key => {
+    this.showReactions = (key) => {
       const message = currentMessage(key);
       if (message.deleted) throw issue("unavailable");
       if (!openDialog(this.labels.reactions, "reactions", message)) return;
@@ -778,7 +1093,7 @@ export const component = {
     };
     // Keep open reaction details and keyboard focus stable when another participant reacts.
     const reconcile = (parent, values, keyOf, field, create, update) => {
-      const previous = new Map([...parent.children].map(child => [child.dataset[field], child]));
+      const previous = new Map([...parent.children].map((child) => [child.dataset[field], child]));
       let cursor = parent.firstElementChild;
       for (const value of values) {
         const key = keyOf(value);
@@ -792,9 +1107,13 @@ export const component = {
       for (const child of previous.values()) child.remove();
     };
     const updateReactionDialog = () => {
-      const message = state.find(record => equal(record.key, dialogState.key));
-      if (!message || message.deleted) { closeDialog(); return; }
-      const groups = reactionGroups(message), person = actor();
+      const message = state.find((record) => equal(record.key, dialogState.key));
+      if (!message || message.deleted) {
+        closeDialog();
+        return;
+      }
+      const groups = reactionGroups(message),
+        person = actor();
       const signature = JSON.stringify([groups, person, this.features.reactions, this.emojis]);
       if (signature === dialogSignature) return;
       dialogSignature = signature;
@@ -802,26 +1121,41 @@ export const component = {
       const palette = content.querySelector(".palette");
       assign(palette, "hidden", !person || !this.features.reactions);
       if (!palette.hidden) {
-        const selected = new Set(groups.filter(group => group.users.some(user => ownerOf(user) === ownerOf(person)))
-          .map(group => group.emoji));
-        reconcile(palette, this.emojis, emoji => emoji, "emoji",
-          emoji => createButton(emoji, "react", null, "emoji-button"),
-          (choice, emoji) => attribute(choice, "aria-pressed", String(selected.has(emoji))));
+        const selected = new Set(
+          groups
+            .filter((group) => group.users.some((user) => ownerOf(user) === ownerOf(person)))
+            .map((group) => group.emoji),
+        );
+        reconcile(
+          palette,
+          this.emojis,
+          (emoji) => emoji,
+          "emoji",
+          (emoji) => createButton(emoji, "react", null, "emoji-button"),
+          (choice, emoji) => attribute(choice, "aria-pressed", String(selected.has(emoji))),
+        );
       }
       assign(content.querySelector(".muted"), "hidden", groups.length > 0);
       const groupList = content.querySelector(".reaction-groups");
-      reconcile(groupList, groups, group => group.emoji, "emoji",
-        group => bindView(this.views.reactionGroup(group.emoji, this)), (section, group) => {
+      reconcile(
+        groupList,
+        groups,
+        (group) => group.emoji,
+        "emoji",
+        (group) => bindView(this.views.reactionGroup(group.emoji, this)),
+        (section, group) => {
           assign(section.querySelector("h3"), "textContent", `${group.emoji} · ${group.users.length}`);
-          reconcile(section.querySelector("ul"), group.users, ownerOf, "identity",
-            user => bindView(this.views.reactionUser(user, ownerOf(user), this)),
-            (item, user) => assign(item.firstElementChild, "textContent", user.name));
-        });
+          reconcile(
+            section.querySelector("ul"),
+            group.users,
+            ownerOf,
+            "identity",
+            (user) => bindView(this.views.reactionUser(user, ownerOf(user), this)),
+            (item, user) => assign(item.firstElementChild, "textContent", user.name),
+          );
+        },
+      );
       updateComposer();
     };
   },
 };
-
-function resourceURL(path, componentURL) {
-  return componentURL ? new URL(path, new URL(componentURL, location.href)).href : path;
-}

@@ -62,15 +62,16 @@ By default the component uses a local IndexedDB store named `chat`. Tabs on the
 same origin coordinate through BroadcastChannel and Web Locks. Use the local store
 for previews and a server for enforcing access permissions or syncing across devices.
 
-The demo loads ccmjs 29.1.0, User 1.2.0 and the UI resources from `libs`. The demo
-configuration specifies the local resource paths. The shorter embedding example
-above uses the User release's default CDN URLs for its UI resources.
+The demo loads ccmjs 29.1.0 and User 1.2.0 from `libs`. User loads its UI library,
+views, stylesheet, icons and English labels from the release's default jsDelivr URLs.
 
 ### Flat comments under a post or task
 
 Place the component below the content and load the `comments` preset. The example
-assumes the Chat repository is served at `/chat/`. Include the framework script
-once per page.
+uses a page in the checkout directory, such as `/chat/task_17.html`. The local
+`ccm.load` paths resolve relative to that page. Release builds use absolute
+resource URLs and can be embedded from other directories. Include the framework
+script once per page.
 
 ```html
 <script src="/chat/libs/framework/ccm-29.1.0.min.js"></script>
@@ -137,7 +138,283 @@ permissions. Private archives always use owner-only access. For a private chat,
 restrict reads on all three public record types. The chat ID identifies the room
 and grants no access rights.
 
+### Message record field reference
+
+Chat messages and comments use the same record format. Reactions, reports and
+private archives each have their own records.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `key` | Array of three strings | The ccm key `[chat, "message", id]`. The component generates the message ID when sending. Pass the full array to instance methods such as `edit` and `restore`. |
+| `_id` | String (MongoDB only) | MongoDB stores the same key as one comma-separated string, such as `"lobby,message,b9d9adfd910346788c27eb40de517449"`. The adapter converts it back to `key` when reading. |
+| `chat` | String | Discussion ID from `data.key`, also the first part of the message key. Reads and live subscriptions use it to select a discussion. |
+| `kind` | String | Always `"message"` for a message or comment. |
+| `public` | Boolean | Always `true` for message records, including deleted ones. The history query selects records with this flag. The server checks read permissions separately. |
+| `text` | String | Current plain-text body. Deleting the message sets it to `""`. Restoring it copies the text back from the private archive. |
+
+**Author and permissions**
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `author` | Object | Snapshot of the signed-in account when the message was sent. |
+| `author.realm` | String | Authentication realm for the account, such as `"ccm"`. |
+| `author.key` | String | Account identifier within that realm. |
+| `author.name` | String | Display name at the time of sending. The interface shows this name beside the message. |
+| `_` | Object | ccm permission settings for this record. |
+| `_.owner` | String | Full account identity in `realm:key` form. The chat requires it to match `author.realm` and `author.key` before displaying the message. |
+| `_.access` | Object | Server access rules for reading, writing and deleting the record. |
+| `_.access.get` | String | Read policy from `permissions.read`. The default `"all"` includes signed-out readers. Other options are `"realm"`, `"owner"` and a group in `realm:group` form. |
+| `_.access.set` | String | The chat sets this to `"owner"`. Editing, soft deletion and restoration all write to the message record. |
+| `_.access.del` | String | The chat sets this to `"owner"`. This rule governs removing the record through `store.del(key)`. The chat's Delete button preserves the record for restoration. |
+| `_.grants` | Array of objects (optional) | Additional read grants created from `permissions.readers`. Each entry names one user or one group. |
+| `_.grants[].user` | String | Account identity (`realm:key`) for a user grant. |
+| `_.grants[].group` | String | Group identity (`realm:group`) for a group grant. |
+| `_.grants[].allow` | Array of strings | Operations granted to that user or group. The chat creates read-only grants with `["get"]`. |
+
+**Timestamps, deletion and versioning**
+
+The client writes timestamps as ISO 8601 strings in UTC, for example
+`2026-12-02T16:25:47.232Z`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `createdAt` | Timestamp | When the message was sent. This determines its chronological position throughout its lifetime. |
+| `updatedAt` | Timestamp | Time of the most recent send, edit, deletion or restoration of this message. Reactions and reports update their own records. |
+| `editedAt` | Timestamp or `null` | Time of the most recent text edit. Starts as `null`. Deleting or restoring the message preserves this value. |
+| `deleted` | Boolean | Starts as `false`. While `true`, readers see a deletion notice in the message's original position. Restoration resets it to `false`. |
+| `deletedAt` | Timestamp or `null` | Time of the current soft deletion. The value is `null` on creation and after restoration. |
+| `archive` | Array of three strings or `null` | While deleted, the message references its owner-only backup by the key `[chat, "archive", archiveId]`. The reference is `null` on creation and after restoration. |
+| `revision` | Integer | Starts at `1` on the first successful write. Each successful edit, deletion or restoration increments it. An editor can pass the revision it opened to detect a stale draft. MongoDB's `NumberInt('4')` means revision four. |
+| `mutation` | String | Unique identifier for the last write operation. If the server response is lost, the component rereads the record and compares this value with the ID it sent to check whether the write succeeded. |
+
+### Fields shared by reaction and report records
+
+Each account has at most one reaction record and one report record per chat.
+Each record holds that person's current entries across all messages in the chat.
+Both record types use the fields below, plus the key and entry fields in their
+respective tables. All timestamps are client-generated UTC strings.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `_id` | String (MongoDB only) | MongoDB's comma-separated encoding of the four-part ccm `key`. The store returns the key as an array. |
+| `chat` | String | Discussion ID from `data.key`. All entries refer to messages in this discussion. |
+| `public` | Boolean | Always `true`. History queries include the record when the server grants read access. |
+| `author` | Object | Snapshot of the participant who reacted or reported, refreshed on each write to this record. |
+| `author.realm` | String | The participant's authentication realm. |
+| `author.key` | String | The participant's account key within that realm. |
+| `author.name` | String | Display name at the most recent write. Reaction details use this name for all entries in the record. |
+| `_` | Object | ccm permission settings for the participant's record. |
+| `_.owner` | String | The participant's full identity, `realm:key`. |
+| `_.access` | Object | Server access rules for the record. |
+| `_.access.get` | String | Read policy from `permissions.read` at creation. Defaults to `"all"`. |
+| `_.access.set` | String | Set to `"owner"` so the participant controls their own entries. |
+| `_.access.del` | String | Set to `"owner"` for removal of the entire record through `store.del(key)`. |
+| `_.grants` | Array of objects (optional) | Additional read grants from `permissions.readers`. Each grant names one user or one group. |
+| `_.grants[].user` | String | Account identity (`realm:key`) for a user grant. |
+| `_.grants[].group` | String | Group identity (`realm:group`) for a group grant. |
+| `_.grants[].allow` | Array of strings | The chat grants `["get"]` to each additional reader. |
+| `updatedAt` | Timestamp | Time of the most recent write to this participant's record, including a withdrawal. Creation times for individual entries are stored in `entries[].createdAt`. |
+| `revision` | Integer | Starts at `1` on the first write and increments on every successful write to the record. |
+| `mutation` | String | Unique ID of the most recent write operation. The component checks it when recovering from a lost write response. |
+
+### Reaction record field reference
+
+The following fields complete the [shared fields](#fields-shared-by-reaction-and-report-records).
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `key` | Array of four strings | `[chat, "reactions", realm, userKey]`. The last two parts identify the person who reacted. |
+| `kind` | String | Always `"reactions"`. |
+| `entries` | Array of objects | One entry per active message-and-emoji pair for this person. Removing the last reaction leaves an empty array in the stored record. |
+| `entries[].message` | String | The target message's ID, taken from `message.key[2]`. Its full key is `[chat, "message", id]`. |
+| `entries[].emoji` | String | The selected emoji, such as `"👍"`. The same person can use several distinct emoji on one message. |
+| `entries[].createdAt` | Timestamp | When this emoji was set on this message. Removing and adding it again creates a fresh entry. |
+
+### Report record field reference
+
+The following fields complete the [shared fields](#fields-shared-by-reaction-and-report-records).
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `key` | Array of four strings | `[chat, "reports", realm, userKey]`. The last two parts identify the person who filed the reports. |
+| `kind` | String | Always `"reports"`. |
+| `entries` | Array of objects | One entry per message this person currently reports. Withdrawing the last report leaves an empty array in the stored record. |
+| `entries[].message` | String | The reported message's ID (`message.key[2]`). The displayed count is the number of report records containing this ID in the chat. |
+| `entries[].createdAt` | Timestamp | When the participant set the current report for this message. Filing it again after withdrawal creates a fresh entry. |
+
+### Private archive record field reference
+
+Each deletion creates a separate owner-only backup. The deleted message's
+`archive` field points to that backup, and the backup's `message` field points
+back to the original message.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `key` | Array of three strings | `[chat, "archive", archiveId]`. The component generates a fresh ID for each backup. |
+| `_id` | String (MongoDB only) | MongoDB's comma-separated encoding of the archive key. |
+| `chat` | String | Discussion ID of the original message. Restoration checks that it matches the current chat. |
+| `kind` | String | Always `"archive"`. |
+| `public` | Boolean | Always `false`. The chat excludes the backup from history queries and reads it by key during restoration. |
+| `author` | Object | Snapshot of the signed-in message owner who initiated the deletion. |
+| `author.realm` | String | The owner's authentication realm. |
+| `author.key` | String | The owner's account key within that realm. |
+| `author.name` | String | The owner's display name at deletion time. |
+| `_` | Object | Private ccm permission settings. The chat omits additional reader grants for archives. |
+| `_.owner` | String | Full `realm:key` identity of the message owner. |
+| `_.access` | Object | Owner-only server access rules for the backup. |
+| `_.access.get` | String | `"owner"`. Only the owner can read the archived text. |
+| `_.access.set` | String | `"owner"`. Only the owner can write the archive. |
+| `_.access.del` | String | `"owner"`. Only the owner can remove the archive. |
+| `message` | Array of three strings | Full original message key, `[chat, "message", id]`. Restoration verifies this reference before copying the text back. |
+| `text` | String | Plain-text message body immediately before deletion. |
+| `createdAt` | Timestamp | Client-generated UTC time when the backup was created during deletion. |
+| `revision` | Integer | The archive has revision `0` for its lifetime. The component removes it after confirming the restore. |
+| `mutation` | String | Unique ID for the archive write. The subsequent update to the public message has its own mutation ID. |
+
+### Four records for one message
+
+Alice posts “Meet at the library at 10.” in the `lobby` chat. Bob reacts with 👍,
+Carol reports the message, and Alice then deletes it. The four examples show the
+stored records immediately after deletion, using ccm keys and the default permissions.
+
+**Message.** The public record keeps its original key and points to Alice's
+private archive. Readers see a deletion notice because `deleted` is `true`.
+
+```json
+{
+  "key": ["lobby", "message", "b9d9adfd910346788c27eb40de517449"],
+  "chat": "lobby",
+  "kind": "message",
+  "public": true,
+  "author": { "realm": "ccm", "key": "alice", "name": "Alice" },
+  "_": {
+    "owner": "ccm:alice",
+    "access": { "get": "all", "set": "owner", "del": "owner" }
+  },
+  "text": "",
+  "createdAt": "2026-12-02T09:00:00.000Z",
+  "updatedAt": "2026-12-02T09:08:00.000Z",
+  "editedAt": null,
+  "deletedAt": "2026-12-02T09:08:00.000Z",
+  "deleted": true,
+  "archive": ["lobby", "archive", "3e7120cfa98143efb7099218c05262da"],
+  "revision": 2,
+  "mutation": "33d8d5982bd04cac84d9e3f7b14e653c"
+}
+```
+
+**Reaction.** Bob owns the record. Within `lobby`, the `message` field of his
+👍 entry identifies Alice's message by the third part of its key.
+
+```json
+{
+  "key": ["lobby", "reactions", "ccm", "bob"],
+  "chat": "lobby",
+  "kind": "reactions",
+  "public": true,
+  "author": { "realm": "ccm", "key": "bob", "name": "Bob" },
+  "_": {
+    "owner": "ccm:bob",
+    "access": { "get": "all", "set": "owner", "del": "owner" }
+  },
+  "entries": [
+    { "message": "b9d9adfd910346788c27eb40de517449", "emoji": "👍", "createdAt": "2026-12-02T09:03:00.000Z" }
+  ],
+  "updatedAt": "2026-12-02T09:03:00.000Z",
+  "revision": 1,
+  "mutation": "492e258b68ea43dcae4ec267e1cb2d82"
+}
+```
+
+**Report.** Carol's entry refers to the same message ID. Her record identifies
+her as the person who filed the report and records when she filed it.
+
+```json
+{
+  "key": ["lobby", "reports", "ccm", "carol"],
+  "chat": "lobby",
+  "kind": "reports",
+  "public": true,
+  "author": { "realm": "ccm", "key": "carol", "name": "Carol" },
+  "_": {
+    "owner": "ccm:carol",
+    "access": { "get": "all", "set": "owner", "del": "owner" }
+  },
+  "entries": [
+    { "message": "b9d9adfd910346788c27eb40de517449", "createdAt": "2026-12-02T09:05:00.000Z" }
+  ],
+  "updatedAt": "2026-12-02T09:05:00.000Z",
+  "revision": 1,
+  "mutation": "982bfd1ce3824bec92f76e5ded484b38"
+}
+```
+
+**Private archive.** Its `key` matches the message's `archive` field, and its
+`message` field contains the full key of the public record. Only Alice can
+read the saved text and restore it to the message.
+
+```json
+{
+  "key": ["lobby", "archive", "3e7120cfa98143efb7099218c05262da"],
+  "chat": "lobby",
+  "kind": "archive",
+  "public": false,
+  "author": { "realm": "ccm", "key": "alice", "name": "Alice" },
+  "_": {
+    "owner": "ccm:alice",
+    "access": { "get": "owner", "set": "owner", "del": "owner" }
+  },
+  "message": ["lobby", "message", "b9d9adfd910346788c27eb40de517449"],
+  "text": "Meet at the library at 10.",
+  "createdAt": "2026-12-02T09:08:00.000Z",
+  "revision": 0,
+  "mutation": "76485415067245219378ebd36c715cf2"
+}
+```
+
+#### The same message after restoration
+
+At 09:12 UTC, Alice restores the message. The chat copies the archived text back
+into the public record at its original key. The restore writes revision 3 with
+a new mutation ID. The original creation time keeps the message in its place in
+the conversation.
+
+```json
+{
+  "key": ["lobby", "message", "b9d9adfd910346788c27eb40de517449"],
+  "chat": "lobby",
+  "kind": "message",
+  "public": true,
+  "author": { "realm": "ccm", "key": "alice", "name": "Alice" },
+  "_": {
+    "owner": "ccm:alice",
+    "access": { "get": "all", "set": "owner", "del": "owner" }
+  },
+  "text": "Meet at the library at 10.",
+  "createdAt": "2026-12-02T09:00:00.000Z",
+  "updatedAt": "2026-12-02T09:12:00.000Z",
+  "editedAt": null,
+  "deletedAt": null,
+  "deleted": false,
+  "archive": null,
+  "revision": 3,
+  "mutation": "c1beac5ba6744b9aa23ffc70a68f0fc7"
+}
+```
+
+- **Alice's archive** is deleted automatically once the store confirms revision 3.
+- **Bob's reaction** still refers to the same message ID. Readers see `👍 1`
+  again and can select it to see Bob's name.
+- **Carol's report** still refers to that ID in her own record. The restored
+  message displays the report flag again with a count of one.
+
 ### Deleting and restoring messages
+
+ccm read permissions apply to the entire record. If the original text were kept
+in a field such as `deletedText`, anyone who could read the message could retrieve
+that field directly from the store. A separate, owner-only archive lets the
+author recover the text while the public record keeps its place in the history
+and its key for reactions and reports.
 
 When the owner deletes a message, the component first saves its text in a private
 archive. Once that write succeeds, it clears the public text and sets `deleted: true`.
@@ -149,10 +426,13 @@ Restoring a message reads its referenced archive. If the archive is missing, the
 message stays deleted and the interface shows an error. Reactions and reports stay
 in their owners' records and reappear when the message is restored.
 
-Archives belong to the message author and are excluded from chat history. Restoring
-a message or a failed deletion can leave an unreferenced archive behind. The owner
-can remove it with `store.del(archiveKey)`. Keep any archive still referenced by a
-deleted message so the owner can restore it.
+The component deletes the private archive only after confirming that the restored
+message was saved. If the write response is lost, it checks the saved message's
+mutation ID first. If archive cleanup fails, the restore still succeeds and the
+component emits an `error` event with `operation: "archive-cleanup"` and the
+archive key in `event.archive`. The owner can retry with `store.del(archiveKey)`.
+A failed deletion can also leave an unreferenced backup. Keep any archive still
+referenced by a deleted message so the owner can restore it.
 
 ### Reporting messages
 
