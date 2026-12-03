@@ -4,13 +4,9 @@ A realtime ccmjs chat component with optional sign-in. Participants can edit, de
 and restore their own messages, react with emoji, see who reacted and report a message
 for review.
 
-`ccm.chat.mjs` manages state and updates the affected DOM elements. The component
-loads its HTML templates from `resources/views.mjs` and its language packs and SVG
-icons from `resources/content.mjs`. The component's `config` documents its
-dependencies and customization options. The bundled ccmjs framework and its license
-are in `libs/framework`.
-
-See the [changelog](CHANGELOG.md) for release notes.
+Jump to the [local demo](#run-the-demo-locally), [developer guide](#developer-guide),
+[configuration](#configuration), [instance API and extensions](#instance-api-and-extensions)
+or [changelog](CHANGELOG.md).
 
 ## Run the demo locally
 
@@ -27,6 +23,33 @@ allows and stack on narrower screens. See [index.html](index.html) and the
 For your own deployment, choose a server, configure the `user` component and decide
 whether to enable registration. The chat API must accept the credentials issued by
 the authentication backend at `user.url`. Pages served over HTTPS require an HTTPS API.
+
+## Developer guide
+
+| What you want to change | Where to start |
+| --- | --- |
+| Demo server, sign-in or discussion ID | [Demo presets](resources/configs.mjs). Both embeds in [index.html](index.html) start the same component. The `comments` preset inherits `demo` and selects a separate discussion and presentation. |
+| Default settings, actions, permissions or realtime updates | [Chat component](ccm.chat.mjs). Its `config` declares dependencies. Each `Instance` owns its session, store access, visible records and DOM references. |
+| Message markup, buttons or dialogs | [View factories](resources/views.mjs) and their [event bindings](#view-events). |
+| Wording, reaction palette or icons | [Content](resources/content.mjs). The chat and comments share actions and emoji. Each has English and German wording. |
+| Theme, layout or scrolling | [Shared stylesheet](resources/styles.css) and the [comment stylesheet](resources/comments.css), which lets the history grow with the page. |
+
+**Follow a reaction through the code.** The emoji button's `data-action="react"`
+routes a click through `app.events.action` to `app.react()`. Programmatic callers
+can start at the same method. `mutate()` runs the `before-react` hook and checks
+the input. `execute()` reads the participant's reaction record, applies the change
+and saves it through `put()`. The instance merges the confirmed record into
+`state` and calls `render()`. In another window, a store notification schedules
+`refresh()`, which reads the visible records and reaches the same renderer.
+`patchCard()` updates the affected message regions. The
+[record reference](#reaction-record-field-reference) describes what was written.
+
+**Dependencies and releases.** `libs/` contains versioned copies of ccmjs,
+ccm-ui and User, with readable sources and licenses alongside the distributions.
+Chat loads its resources through the dependencies in `config`. In component and
+resource JavaScript, the release build expands the `././` prefix to a URL pinned
+to the component tag. The [release workflow](.github/workflows/tag.yml) selects
+the tooling version. The `@version` header in `ccm.chat.mjs` sets the chat version.
 
 ## Embedding
 
@@ -320,7 +343,7 @@ private archive. Readers see a deletion notice because `deleted` is `true`.
   "editedAt": null,
   "deletedAt": "2026-12-02T09:08:00.000Z",
   "deleted": true,
-  "archive": ["lobby", "archive", "3e7120cfa98143efb7099218c05262da"],
+  "archive": ["lobby", "archive", "ae7120cfa98143efb7099218c05262da"],
   "revision": 2,
   "mutation": "33d8d5982bd04cac84d9e3f7b14e653c"
 }
@@ -378,7 +401,7 @@ read the saved text and restore it to the message.
 
 ```json
 {
-  "key": ["lobby", "archive", "3e7120cfa98143efb7099218c05262da"],
+  "key": ["lobby", "archive", "ae7120cfa98143efb7099218c05262da"],
   "chat": "lobby",
   "kind": "archive",
   "public": false,
@@ -629,6 +652,14 @@ Chat views use `data-on-*` attributes to connect DOM events to handlers in
 `app.events`. For example, `data-on-submit="submitMessage"` binds the composer to
 the send handler. The instance calls `app.ui.bind(element, app)` on newly created
 view elements. Existing elements keep their bindings across realtime updates.
+
+When overriding `main(app)` or `message(app, message)`, start from the bundled
+factory. The return value includes the root node (`shell` or `element`) and
+named references to its children. The default factories use `data-ref` to
+collect those references. The instance retains them for later updates, so
+preserve the returned names when changing the markup. To append content to a
+message, use the `slot` from `render-message`. The component updates the
+surrounding message without replacing the slot.
 
 Custom button views receive the action name as the third argument to
 `button(app, label, action, iconName, className)`. Set it as `data-action` alongside

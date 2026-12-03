@@ -1,4 +1,6 @@
-/** Chat interface text, accessible names and feedback. Select `#labels.en` or `#labels.de`. */
+/** Chat interface text, accessible names and feedback. Select `#labels.en` or `#labels.de`.
+ * Keep matching keys across languages. `replyingTo` uses `{name}` for the target author's display name.
+ */
 export const labels = {
   en: {
     lang: "en",

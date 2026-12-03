@@ -25,7 +25,10 @@ export const demo = {
   ],
 };
 
-/** Comment section. Set both `data.key` and the store's `observe.chat` to the post or task key. */
+/** Inherit the demo's sign-in and server settings for an independent comment section.
+ * In an embed, set `data.key` and `data.store.1.observe.chat` to the same post or task ID.
+ * Index `1` is the settings object in the `["ccm.store", settings]` dependency.
+ */
 export const comments = {
   ...demo,
   data: {

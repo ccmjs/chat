@@ -78,7 +78,10 @@ export const component = {
     /** English by default. Select `#labels.de` for German or supply individual text overrides. */
     labels: ["ccm.load", "././resources/content.mjs#labels.en"],
   },
+  /** @constructor */
   Instance: function () {
+    // Async work can outlive the account or data it started with. Writes capture `session`,
+    // reads capture `generation`, and DOM updates capture `renderVersion` before awaiting hooks.
     let store,
       source,
       mounted = false,
@@ -132,14 +135,23 @@ export const component = {
         throw issue("sessionChanged");
     };
 
-    /** Ordered, awaited, extensible events; returns the same mutable event object. */
+    /**
+     * Call configured extensions in order, then notify subscribers. Each handler receives the same mutable event.
+     * @param {string} type - Event name, such as `before-send`.
+     * @param {Record<string, any>} [detail={}] - Fields to include alongside `app` and `type`.
+     * @returns {Promise<ChatEvent>} The event with any changes made by the handlers. An exception rejects the promise.
+     */
     this.emit = async (type, detail = {}) => {
       const event = { ...detail, app: this, type };
       for (const extension of [].concat(this.extensions || [])) if (extension) await extension(event);
       for (const listener of [...listeners]) await listener(event);
       return event;
     };
-    /** Subscribe dynamically; returns an unsubscribe function. */
+    /**
+     * Register a listener for all events emitted by this instance.
+     * @param {(event: ChatEvent) => (void | Promise<void>)} listener - Synchronous or asynchronous event handler.
+     * @returns {() => boolean} Unsubscribe function. It returns `true` when it removes the listener.
+     */
     this.subscribe = (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -159,6 +171,10 @@ export const component = {
       await notify("error", { error, operation });
     };
 
+    /**
+     * Initialize a ccm instance by resolving view defaults and validating its configuration.
+     * @returns {Promise<void>} Resolves after the `init` hooks finish.
+     */
     this.init = async () => {
       const factories = [
         "main",
@@ -217,6 +233,10 @@ export const component = {
       await this.emit("init");
     };
 
+    /**
+     * Connect store and user notifications during the ccm ready phase. `destroy()` removes these handlers.
+     * @returns {Promise<void>} Resolves after the `ready` hooks finish.
+     */
     this.ready = async () => {
       this.gui.connection = source.url
         ? store.observe
@@ -243,6 +263,8 @@ export const component = {
         const previous = store[name];
         const wrapper = async (value) => {
           handler(value);
+          // A ccm store can use its parent's `start` as its default change handler.
+          // The scheduled refresh above already handles that update. Preserve other custom callbacks.
           if (previous && !(name === "onchange" && previous === store.parent?.start)) await previous(value);
         };
         store[name] = wrapper;
@@ -283,6 +305,10 @@ export const component = {
       void notify("user", { user: actor() });
     };
 
+    /**
+     * Mount views and the optional sign-in UI on the first start. Later calls refresh the same shell.
+     * @returns {Promise<void>} Resolves after the history refresh and the `start` notification.
+     */
     this.start = async () => {
       if (destroyed) throw issue("unavailable");
       await this.emit("before-start");
@@ -327,7 +353,10 @@ export const component = {
       }, this.refreshDelay);
     };
 
-    /** Read current records; reconcile keyed nodes without remounting the composer or the user component. */
+    /**
+     * Read the current discussion and update its keyed message cards. Concurrent reads share the pending refresh.
+     * @returns {Promise<void>} Resolves after the read, or immediately if destroyed or deferred by an active write.
+     */
     this.refresh = async () => {
       if (destroyed) return;
       if (this.gui.busy) {
@@ -366,12 +395,16 @@ export const component = {
       return refreshing;
     };
 
-    /** Detached public state; private archives and authentication tokens never appear here. */
+    /**
+     * Copy the public records currently visible to this instance. Messages are ordered oldest first.
+     * @returns {{messages: MessageRecord[], reactions: ReactionRecord[], reports: ReportRecord[]}} Detached snapshot.
+     */
     this.getValue = () => ({
       messages: clone(messages()),
       reactions: clone(state.filter((r) => r.kind === "reactions")),
       reports: clone(state.filter((r) => r.kind === "reports")),
     });
+    // Keep `getValue().messages` chronological. Thread grouping and `newestFirst` belong to `render()`.
     const messages = () =>
       state
         .filter((r) => r.kind === "message")
@@ -443,13 +476,54 @@ export const component = {
       revision: 0,
     });
 
+    /**
+     * Post a top-level message as the signed-in user.
+     * @param {string} text - Plain text containing at least one non-whitespace character, within `maxLength`.
+     * @returns {Promise<MessageRecord|null>} The saved message, or `null` if a hook cancels the send.
+     */
     this.send = (text) => mutate("send", { text });
+    /**
+     * Reply as the signed-in user. Replies to replies inherit the target's thread starter.
+     * @param {MessageKey} key - Full key of the visible, undeleted message being answered.
+     * @param {string} text - Reply body, subject to the same validation as `send()`.
+     * @returns {Promise<MessageRecord|null>} The new reply, or `null` if a hook cancels the reply.
+     */
     this.reply = (key, text) => mutate("reply", { key, text });
+    /**
+     * Replace the text of a message owned by the signed-in user.
+     * @param {MessageKey} key - Full key of the message to edit.
+     * @param {string} text - Replacement body, subject to the same validation as `send()`.
+     * @param {number} [revision] - Revision seen when editing began. A mismatch rejects the write.
+     * @returns {Promise<MessageRecord|null>} The updated message, or `null` if a hook cancels the edit.
+     */
     this.edit = (key, text, revision) => mutate("edit", { key, text, revision });
+    /**
+     * Archive the owner's message text and mark the public message as deleted.
+     * @param {MessageKey} key - Full key of the message to delete.
+     * @param {number} [revision] - Expected message revision. A mismatch rejects the deletion.
+     * @returns {Promise<MessageRecord|null>} The saved deletion marker, or `null` if a hook cancels deletion.
+     */
     this.delete = (key, revision) => mutate("delete", { key, revision });
+    /**
+     * Restore the owner's deleted message from its private archive.
+     * @param {MessageKey} key - Full key of the deleted public message.
+     * @returns {Promise<MessageRecord|null>} The restored message, or `null` if a hook cancels restoration.
+     */
     this.restore = (key) => mutate("restore", { key });
-    /** Explicit target state makes retries idempotent; omit `active` to toggle against current state. */
+    /**
+     * Update the signed-in user's reaction to an undeleted message.
+     * @param {MessageKey} key - Full key of the target message.
+     * @param {string} emoji - One entry from the configured `emojis` array.
+     * @param {boolean} [active] - Use `true` to add, `false` to remove, or omit to toggle.
+     * @returns {Promise<ReactionRecord|null>} The user's saved reaction record for this chat, or `null` on cancellation.
+     */
     this.react = (key, emoji, active) => mutate("react", { key, emoji, active });
+    /**
+     * File or withdraw the signed-in user's report for an undeleted message.
+     * @param {MessageKey} key - Full key of the target message.
+     * @param {boolean} [active=true] - Use `true` to report or `false` to withdraw.
+     * @returns {Promise<ReportRecord|null>} The user's saved report record for this chat, or `null` on cancellation.
+     */
     this.report = (key, active = true) => mutate("report", { key, active });
 
     const validateText = (text) => {
@@ -487,6 +561,7 @@ export const component = {
         },
       });
     };
+    /** For server writes, `ifMatch` compares the complete previous record. A `null` baseline requests creation. */
     const put = async (target, next, before, person, version) => {
       assertSession(version, person);
       const saved = await target.set(next, undefined, source.url ? { ifMatch: before } : undefined);
@@ -494,6 +569,9 @@ export const component = {
       return saved;
     };
 
+    /** Shared path for UI and API commands. A cancelled hook resolves to `null`. A successful
+     * command returns a detached copy of the saved record and schedules a fresh history read.
+     */
     const mutate = async (type, input) => {
       if (this.gui.busy) throw issue("busy");
       const person = actor(),
@@ -545,6 +623,7 @@ export const component = {
     const execute = async (target, type, input, person, version, mutation) => {
       const timestamp = now();
       const sendKey = [this.data.key, "message", uuid()];
+      // Resolve a toggle once. A retry applies that intention to the latest entries from the store.
       let chosenActive = input.active;
       for (let attempt = 0; attempt < this.conflictRetries; attempt++) {
         assertSession(version, person);
@@ -673,6 +752,10 @@ export const component = {
       throw issue("conflict");
     };
 
+    /**
+     * Invalidate pending work, detach listeners and close the resources owned by this instance.
+     * @returns {Promise<void>} Resolves after cleanup. Subsequent calls resolve immediately.
+     */
     this.destroy = async () => {
       if (destroyed) return;
       destroyed = true;
@@ -705,6 +788,11 @@ export const component = {
       if (element.getAttribute(name) !== value) element.setAttribute(name, value);
     };
     this.events = {
+      /**
+       * Dispatch the button's `data-action` for the current card or dialog.
+       * @param {Event & {currentTarget: HTMLButtonElement}} event - Event bound to the action button by `ccm-ui`.
+       * @returns {Promise<void>}
+       */
       action: async ({ currentTarget: button }) => {
         if (destroyed) return;
         const action = button.dataset.action;
@@ -776,16 +864,30 @@ export const component = {
           /* ccm-ui does not await handlers. Mutations and refresh announce failures. */
         }
       },
+      /**
+       * Copy the textarea value into `gui.draft` and update the composer controls.
+       * @returns {void}
+       */
       updateDraft: () => {
         this.gui.draft = textarea.value;
         updateComposer();
       },
+      /**
+       * Submit on Enter when enabled, preserving Shift+Enter and IME composition.
+       * @param {KeyboardEvent} event - Key press in the composer textarea.
+       * @returns {void}
+       */
       composerKeydown: (event) => {
         if (this.sendOnEnter && event.key === "Enter" && !event.shiftKey && !event.isComposing && !event.repeat) {
           event.preventDefault();
           if (!sendButton.disabled) composer.requestSubmit();
         }
       },
+      /**
+       * Start sending the draft as a message or reply. Clear it after a successful save if it is still current.
+       * @param {SubmitEvent} event - Submission of the composer form.
+       * @returns {void}
+       */
       submitMessage: (event) => {
         event.preventDefault();
         if (sendButton.disabled || destroyed) return;
@@ -806,13 +908,27 @@ export const component = {
           })
           .catch(() => {});
       },
+      /**
+       * Hide the new-message indicator once the reader scrolls close to the latest entry.
+       * @returns {void}
+       */
       scrollHistory: () => {
         if (nearLatest()) newer.hidden = true;
       },
+      /**
+       * Handle a native dialog cancellation request, keeping the dialog open during a write.
+       * @param {Event} event - The dialog's `cancel` event.
+       * @returns {void}
+       */
       cancelDialog: (event) => {
         event.preventDefault();
         if (!this.gui.busy) closeDialog();
       },
+      /**
+       * Dismiss an idle dialog when the dialog itself receives the click.
+       * @param {MouseEvent} event - Click on the dialog or one of its descendants.
+       * @returns {void}
+       */
       dialogBackdrop: (event) => {
         if (event.target === dialog && !this.gui.busy) closeDialog();
       },
@@ -923,7 +1039,12 @@ export const component = {
       state.filter(
         (record) => record.kind === "reports" && record.entries.some((entry) => entry.message === message.key[2]),
       );
-    /** Details remain readable for anonymous visitors. */
+    /**
+     * Read reaction details from the current snapshot, including for signed-out visitors.
+     * @param {MessageKey} key - Full key of the message.
+     * @returns {{emoji: string, users: ChatAuthor[]}[]} Groups with users sorted by account identity.
+     * A missing or deleted message yields an empty array.
+     */
     this.getReactions = (key) => {
       const message = state.find((record) => record.kind === "message" && equal(record.key, key));
       return message && !message.deleted ? reactionGroups(message) : [];
@@ -939,7 +1060,10 @@ export const component = {
         ? characters.slice(0, this.replyPreviewLength).join("").trimEnd() + "…" : text;
     };
 
-    // Each subregion has its own signature. A reaction never replaces text, metadata, actions or extension nodes.
+    /** Update a retained card. Each region's signature lists the inputs that affect its DOM.
+     * Include dependent records here, such as the readable `replyTo` target for a reply preview.
+     * The changed region names are exposed to `render-message` listeners.
+     */
     const patchCard = async (card, message, parent) => {
       const person = actor(),
         groups = message.deleted ? [] : reactionGroups(message);
@@ -1072,6 +1196,9 @@ export const component = {
       return changed.length > 0;
     };
 
+    /** Order thread starters and their replies, then reconcile cards by full message key.
+     * Readers browsing older entries retain their scroll anchor as cards are inserted or removed.
+     */
     const render = async (forceLatest = false) => {
       if (!list || destroyed) return;
       const version = ++renderVersion;
@@ -1175,6 +1302,12 @@ export const component = {
       else this.views.confirmation(this, dialog, type);
       bindDialogContents();
     };
+    /**
+     * Open the mounted chat's reaction dialog. If a write is active, the call returns immediately.
+     * @param {MessageKey} key - Full key of a visible, undeleted message.
+     * @returns {void}
+     * @throws {Error} If the message is unavailable.
+     */
     this.showReactions = (key) => {
       const message = currentMessage(key);
       if (message.deleted) throw issue("unavailable");
@@ -1252,3 +1385,41 @@ export const component = {
     };
   },
 };
+
+/** @typedef {[string, "message", string]} MessageKey Full store key: chat ID, record kind, message ID. */
+/** @typedef {{realm: string, key: string, name: string}} ChatAuthor Public account identity and display name. */
+/** @typedef {{app: InstanceType<typeof component.Instance>, type: string} & Record<string, any>} ChatEvent */
+
+/**
+ * Fields shared by the public records returned by the chat API.
+ * @typedef {object} PublicChatRecord
+ * @property {string} chat
+ * @property {true} public
+ * @property {ChatAuthor} author
+ * @property {{owner: string, access: {get: string, set: string, del: string}, grants?: {user?: string, group?: string, allow: string[]}[]}} _
+ * @property {number} revision
+ * @property {string} mutation
+ * @property {string} updatedAt
+ */
+
+/**
+ * @typedef {PublicChatRecord & {
+ *   kind: "message", key: MessageKey, text: string, createdAt: string, editedAt: string|null,
+ *   deleted: boolean, deletedAt: string|null, archive: [string, "archive", string]|null,
+ *   replyTo?: string, thread?: string
+ * }} MessageRecord
+ */
+
+/**
+ * @typedef {PublicChatRecord & {
+ *   kind: "reactions", key: [string, "reactions", string, string],
+ *   entries: {message: string, emoji: string, createdAt: string}[]
+ * }} ReactionRecord
+ */
+
+/**
+ * @typedef {PublicChatRecord & {
+ *   kind: "reports", key: [string, "reports", string, string],
+ *   entries: {message: string, createdAt: string}[]
+ * }} ReportRecord
+ */

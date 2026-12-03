@@ -1,6 +1,6 @@
-:host { display: block; }
-:host > .root { height: 100%; }
+.root { display: block; height: 100%; }
 
+/* The instance maps each `theme` key to a `--chat-*` property on this shell. */
 .chat {
   --chat-accent: #006b9b;
   --chat-accent-hover: #00557b;
@@ -171,6 +171,8 @@
     background: var(--chat-background); color: var(--chat-text);
   }
   textarea::placeholder { color: var(--chat-muted); }
+  .input :is(textarea, .send) { min-height: 44px; }
+  .input textarea { padding-block: 8px; }
   .send, .primary { color: #fff; background: var(--chat-accent); }
   .send { flex: none; }
   :is(.send, .primary):hover:enabled { background: var(--chat-accent-hover); }
