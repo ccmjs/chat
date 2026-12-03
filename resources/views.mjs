@@ -3,7 +3,7 @@
  * @typedef {Omit<import("../ccm.chat.mjs").ChatEvent["app"], "views" | "labels" | "icons"> & {
  *   ui: typeof import("../libs/ccm-ui/ccm-ui-1.0.0.mjs"), views: typeof import("./views.mjs"),
  *   labels: typeof import("./content.mjs").labels.en & Record<string, string>, icons: Record<string, string>,
- *   title: string, subtitle: string, maxLength: number, newestFirst: boolean
+ *   title: string, subtitle: string, maxLength: number, newestFirst: boolean, composerFirst: boolean
  * }} ChatViewApp
  */
 
@@ -14,17 +14,19 @@
  *   list: HTMLElement, empty: HTMLElement, newer: HTMLButtonElement, connection: HTMLElement,
  *   composer: HTMLFormElement, textarea: HTMLTextAreaElement, sendButton: HTMLButtonElement,
  *   hint: HTMLElement, replyContext: HTMLElement, replyLabel: HTMLElement, status: HTMLElement,
- *   counter: HTMLElement, dialog: HTMLDialogElement
+ *   counter: HTMLElement, dialog: HTMLDialogElement, count: HTMLElement, composerHome: HTMLElement
  * }} MainView
  */
 
 /**
  * Nodes patched independently when a message or related record changes.
  * @typedef {{
- *   element: HTMLElement, avatar: HTMLElement, author: HTMLElement, time: HTMLTimeElement,
+ *   element: HTMLElement, avatar: HTMLElement, initial: HTMLElement, picture: HTMLImageElement,
+ *   author: HTMLElement, time: HTMLTimeElement,
  *   edited: HTMLElement, body: HTMLElement, flag: HTMLElement, replyPreview: HTMLButtonElement,
- *   replyInfo: HTMLElement, replyExcerpt: HTMLElement, reactions: HTMLElement,
- *   actions: HTMLElement, extension: HTMLElement
+ *   replyExcerpt: HTMLElement, reactions: HTMLElement,
+ *   actions: HTMLElement, extension: HTMLElement, more: HTMLDetailsElement, secondary: HTMLElement,
+ *   replySlot: HTMLElement, repliesToggle: HTMLButtonElement
  * }} MessageView
  */
 
@@ -79,7 +81,7 @@ export function main(app) {
     <section class="chat" lang="${labels.lang}" aria-label="${app.title}">
       <header class="header">
         <div class="heading">
-          <h1>${app.title}</h1><p>${app.subtitle}</p>
+          <h1>${app.title} <span class="entry-count" data-ref="count"></span></h1><p>${app.subtitle}</p>
         </div>
         <div class="header-controls">
           <div class="utilities">
@@ -101,26 +103,30 @@ export function main(app) {
           ${newer}
         </div>
         <div class="extension-bottom" data-ref="bottom"></div>
-        <form class="composer" data-ref="composer" data-on-submit="submitMessage">
-          <p class="hint" data-ref="hint"></p>
-          <div class="reply-context" data-ref="replyContext" hidden>
-            <span data-ref="replyLabel"></span>
-            ${views.button(app, labels.cancelReply, "cancel-reply", "close", "icon-button")}
-          </div>
-          <div class="input">
-            <textarea data-ref="textarea" data-on-input="updateDraft" data-on-keydown="composerKeydown" rows="1" maxlength="${app.maxLength}"
-                      placeholder="${labels.placeholder}" aria-label="${labels.message}"></textarea>
-            ${sendButton}
-          </div>
-          <div class="composer-foot">
-            <p class="status" data-ref="status" role="status" aria-live="polite"></p>
-            <span class="counter" data-ref="counter"></span>
-          </div>
-        </form>
+        <div class="composer-home" data-ref="composerHome">
+          <form class="composer" data-ref="composer" data-on-submit="submitMessage">
+            <p class="hint" data-ref="hint"></p>
+            <div class="reply-context" data-ref="replyContext" hidden>
+              <span data-ref="replyLabel"></span>
+              ${views.button(app, labels.cancelReply, "cancel-reply", "close", "icon-button")}
+            </div>
+            <div class="input">
+              <textarea data-ref="textarea" data-on-input="updateDraft" data-on-keydown="composerKeydown" rows="1" maxlength="${app.maxLength}"
+                        placeholder="${labels.placeholder}" aria-label="${labels.message}"></textarea>
+              ${sendButton}
+            </div>
+            <div class="composer-foot">
+              <p class="status" data-ref="status" role="status" aria-live="polite"></p>
+              <span class="counter" data-ref="counter"></span>
+            </div>
+          </form>
+        </div>
       </div>
       <dialog class="dialog" data-ref="dialog" data-on-cancel="cancelDialog" data-on-click="dialogBackdrop" aria-label="${labels.message}"></dialog>
     </section>`);
-  return /** @type {MainView} */ ({ ...refs(shell), shell, sendButton, newer });
+  const parts = /** @type {MainView} */ ({ ...refs(shell), shell, sendButton, newer });
+  if (app.composerFirst) parts.composerHome.parentElement?.prepend(parts.composerHome);
+  return parts;
 }
 
 /**
@@ -133,16 +139,24 @@ export function main(app) {
 export function message(app, message) {
   const element = /** @type {HTMLElement} */ (app.ui.html`
     <article class="message" data-key="${message.key[2]}" tabindex="-1">
-      <span class="avatar" data-ref="avatar" aria-hidden="true"></span>
+      <span class="avatar" data-ref="avatar" aria-hidden="true">
+        <span data-ref="initial"></span>
+        <img data-ref="picture" alt="" hidden loading="lazy" referrerpolicy="no-referrer" data-on-error="hidePicture">
+      </span>
       <div class="message-content">
+        <div class="byline">
+          <div class="meta">
+            <strong class="author" data-ref="author"></strong><time data-ref="time"></time>
+            <span class="edited" data-ref="edited">${app.labels.edited}</span>
+          </div>
+          <details class="more" data-ref="more" hidden>
+            <summary aria-label="${app.labels.more}" title="${app.labels.more}">${app.views.icon(app, "more")}</summary>
+            <div class="more-actions" data-ref="secondary"></div>
+          </details>
+        </div>
         <button type="button" class="reply-preview" data-ref="replyPreview" data-on-click="action" data-action="jump-to-message" hidden>
-          <span class="reply-info" data-ref="replyInfo"></span>
           <span class="reply-excerpt" data-ref="replyExcerpt"></span>
         </button>
-        <div class="meta">
-          <strong class="author" data-ref="author"></strong><time data-ref="time"></time>
-          <span class="edited" data-ref="edited">${app.labels.edited}</span>
-        </div>
         <div class="body" data-ref="body"></div>
         <p class="flag" data-ref="flag"></p>
         <div class="message-tools">
@@ -150,6 +164,9 @@ export function message(app, message) {
           <div class="actions" data-ref="actions"></div>
         </div>
         <div class="message-extension" data-ref="extension"></div>
+        <div class="reply-slot" data-ref="replySlot"></div>
+        <button type="button" class="replies-toggle" data-ref="repliesToggle" data-action="toggle-replies"
+                data-on-click="action" hidden></button>
       </div>
     </article>`);
   return /** @type {MessageView} */ ({ element, ...refs(element) });

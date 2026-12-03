@@ -10,8 +10,6 @@ permissions:
   contents: write
 jobs:
   release:
-    # When updating the build tooling, pin both references to the same tag or commit.
-    # The component version comes from `@version` in `ccm.chat.mjs`.
     uses: ccmjs/component-release/.github/workflows/release.yml@v2.2.0
     with:
       tooling-ref: v2.2.0

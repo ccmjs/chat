@@ -36,6 +36,8 @@ export const component = {
     replyPreviewLength: 96,
     /** Enter sends; Shift+Enter inserts a line break. Setting `false` requires the send button. */
     sendOnEnter: true,
+    /** Place the top-level composer above the history. Enabled in the comments preset. */
+    composerFirst: false,
     /** Enable individual actions; ownership and authentication still apply. */
     features: { replies: true, edit: true, delete: true, restore: true, reactions: true, reports: true },
     /** Offered emoji; existing reactions remain visible even if the palette changes. */
@@ -54,6 +56,8 @@ export const component = {
     conflictRetries: 4,
     /** Display the newest message or comment at the top. By default new entries appear at the bottom. */
     newestFirst: false,
+    /** Start threads with their replies hidden. Each reader can toggle individual threads locally. */
+    repliesCollapsed: false,
     /** Follow new messages while near the newest entry, or after sending your own message. */
     scrollThreshold: 100,
     /** Template helpers used by the chat views to create new DOM elements. */
@@ -68,7 +72,7 @@ export const component = {
      * e.g. `{ accent: "#6045a0", "accent-hover": "#49327f", radius: "12px", logo: "url(/logo.svg)" }`.
      */
     theme: {},
-    /** Inline SVG overrides (trusted configuration), keyed by `chat`, `send`, `reply`, `edit`, `delete`, `restore`, `reaction`, `report` and `close`. */
+    /** Inline SVG overrides (trusted configuration), including `more` for the secondary actions disclosure. */
     icons: ["ccm.load", "././resources/content.mjs#icons"],
     /** Ordered async functions receiving `{ app, type, ...detail }`.
      * May also be `["ccm.load", "https://example.org/extensions.mjs#myExtension"]`.
@@ -96,7 +100,7 @@ export const component = {
       unsubscribe,
       renderVersion = 0;
     let shell, list, composer, textarea, sendButton, hint, status, connection, counter, empty, newer, dialog;
-    let replyTarget = null, replyContext, replyLabel;
+    let replyTarget = null, replyContext, replyLabel, composerHome, count;
     let dialogState = null,
       dialogTrigger = null,
       dialogSignature = "",
@@ -123,6 +127,16 @@ export const component = {
         .replace(/^[0-9]/, "a");
     const validPart = (value) => typeof value === "string" && /^[a-z][a-z0-9_]{0,31}$/.test(value);
     const ownerOf = (actor) => `${actor.realm}:${actor.key}`;
+    // User owns the blob URL and revokes it on replacement or logout. Keep it in the view only.
+    let displayedPicture = null;
+    const viewerPicture = () => {
+      const user = this.user?.getSessionOwner?.() ?? this.user;
+      if (!user?.isLoggedIn()) return null;
+      const identity = user.getState();
+      if (identity?.provider === "ccm" && user.gui?.hasPicture && user.gui.picture?.startsWith("blob:"))
+        return user.gui.picture;
+      return typeof identity?.picture === "string" && identity.picture.startsWith("https://") ? identity.picture : null;
+    };
     const actor = () => {
       if (!this.user?.isLoggedIn()) return null;
       const value = this.user.getState();
@@ -287,6 +301,11 @@ export const component = {
     };
 
     const userChanged = (type) => {
+      // Private uploads finish loading after login and User emits `render` when its picture changes.
+      if (type === "render") {
+        if (mounted && !destroyed && viewerPicture() !== displayedPicture) return render();
+        return;
+      }
       if (destroyed || !["login", "logout", "register", "deleteAccount"].includes(type)) return;
       session++;
       generation++;
@@ -603,6 +622,10 @@ export const component = {
         committed = true;
         if (!destroyed && version === session) {
           if (saved) state = [...state.filter((record) => !equal(record.key, saved.key)), saved];
+          if (type === "reply") {
+            const root = cards.get(keyOf([this.data.key, "message", saved.thread]));
+            if (root) root.repliesCollapsed = false;
+          }
           await render(type === "send");
           announce(this.labels.saved);
           await notify(type, { record: clone(saved), input: clone(input), user: clone(person) });
@@ -789,6 +812,12 @@ export const component = {
     };
     this.events = {
       /**
+       * Reveal the author's initial if the requested profile picture fails to load.
+       * @param {Event & {currentTarget: HTMLImageElement}} event - Image load error.
+       * @returns {void}
+       */
+      hidePicture: event => { event.currentTarget.hidden = true; },
+      /**
        * Dispatch the button's `data-action` for the current card or dialog.
        * @param {Event & {currentTarget: HTMLButtonElement}} event - Event bound to the action button by `ccm-ui`.
        * @returns {Promise<void>}
@@ -798,12 +827,24 @@ export const component = {
         const action = button.dataset.action;
         const id = button.closest("[data-key]")?.dataset.key;
         const key = id && [this.data.key, "message", id];
+        const more = button.closest("details.more");
+        if (more) {
+          more.open = false;
+          more.querySelector("summary")?.focus({ preventScroll: true });
+        }
         const active = dialogState;
         try {
           let saved;
           switch (action) {
             case "send":
               return composer.requestSubmit();
+            case "toggle-replies": {
+              const root = cards.get(keyOf(key));
+              if (!root?.repliesToggle) return;
+              root.repliesCollapsed = !root.repliesCollapsed;
+              await render(false, button);
+              return;
+            }
             case "jump-to-message": {
               const parentId = currentMessage(key).replyTo;
               const target = cards.get(keyOf([this.data.key, "message", parentId]))?.element;
@@ -901,9 +942,11 @@ export const component = {
               this.gui.draft = "";
               replyTarget = null;
               updateComposer();
-              textarea.focus();
-              if (saved.thread && list.scrollHeight > list.clientHeight)
-                cards.get(keyOf(saved.key))?.element.scrollIntoView({ block: "nearest" });
+              const reply = saved.thread && cards.get(keyOf(saved.key))?.element;
+              if (reply) {
+                reply.focus({ preventScroll: true });
+                reply.scrollIntoView({ block: "nearest" });
+              } else textarea.focus();
             }
           })
           .catch(() => {});
@@ -947,6 +990,8 @@ export const component = {
         shell,
         list,
         composer,
+        composerHome,
+        count,
         replyContext,
         replyLabel,
         textarea,
@@ -987,6 +1032,16 @@ export const component = {
       if (!composer) return;
       const person = actor();
       const parent = replyTarget && state.find(record => record.kind === "message" && record.key[2] === replyTarget);
+      if (composerHome) {
+        const card = person && parent && !parent.deleted && cards.get(keyOf(parent.key));
+        const slot = card && !card.element.hidden && card.replySlot;
+        const destination = slot || composerHome;
+        if (composer.parentElement !== destination) {
+          const focused = focusedElement();
+          destination.append(composer);
+          if (composer.contains(focused)) focused.focus({ preventScroll: true });
+        }
+      }
       if (replyContext) {
         assign(replyContext, "hidden", !replyTarget || !person);
         if (replyTarget) assign(replyLabel, "textContent", parent && !parent.deleted
@@ -1064,7 +1119,7 @@ export const component = {
      * Include dependent records here, such as the readable `replyTo` target for a reply preview.
      * The changed region names are exposed to `render-message` listeners.
      */
-    const patchCard = async (card, message, parent) => {
+    const patchCard = async (card, message, parent, replyCount, hidden) => {
       const person = actor(),
         groups = message.deleted ? [] : reactionGroups(message);
       const reports = reportsFor(message),
@@ -1078,15 +1133,20 @@ export const component = {
         changed.push(name);
       };
       const showPreview = message.replyTo !== message.thread;
-      const excerpt = showPreview ? replyExcerpt(parent) : "";
-      const label = showPreview && parent
-        ? this.labels.replyingTo.replace("{name}", () => parent.author.name) : this.labels.reply;
-      patch("reply", [message.replyTo, showPreview, label, excerpt, showPreview && Boolean(parent)], () => {
-        card.element.classList.toggle("reply", Boolean(message.replyTo));
-        if (card.replyInfo) {
-          assign(card.replyInfo, "hidden", !showPreview);
-          assign(card.replyInfo, "textContent", showPreview ? label : "");
+      patch("thread", [replyCount, hidden, replyCount > 0 && card.repliesCollapsed], () => {
+        assign(card.element, "hidden", hidden);
+        const toggle = card.repliesToggle;
+        if (!toggle) return;
+        assign(toggle, "hidden", !replyCount);
+        if (replyCount) {
+          const label = replyCount === 1 ? this.labels.oneReply : this.labels.replyCount.replace("{count}", String(replyCount));
+          assign(toggle, "textContent", label);
+          attribute(toggle, "aria-expanded", String(!card.repliesCollapsed));
         }
+      });
+      const excerpt = showPreview ? replyExcerpt(parent) : "";
+      patch("reply", [message.replyTo, showPreview, excerpt, showPreview && Boolean(parent)], () => {
+        card.element.classList.toggle("reply", Boolean(message.replyTo));
         if (card.replyPreview) {
           assign(card.replyPreview, "hidden", !showPreview);
           assign(card.replyPreview, "disabled", !showPreview || !parent);
@@ -1097,7 +1157,7 @@ export const component = {
       patch("meta", [message.author, message.createdAt, message.editedAt, message.deleted], () => {
         assign(card.author, "textContent", message.author.name);
         assign(card.author, "title", ownerOf(message.author));
-        assign(card.avatar, "textContent", [...message.author.name.trim()][0]?.toLocaleUpperCase() || "?");
+        assign(card.initial || card.avatar, "textContent", [...message.author.name.trim()][0]?.toLocaleUpperCase() || "?");
         assign(card.time, "dateTime", message.createdAt);
         assign(
           card.time,
@@ -1107,6 +1167,14 @@ export const component = {
         assign(card.time, "title", new Date(message.createdAt).toLocaleString(this.locale));
         assign(card.edited, "hidden", !message.editedAt || message.deleted);
       });
+      if (card.picture) {
+        const picture = isOwner(message, person) ? displayedPicture : null;
+        patch("avatar", picture, () => {
+          card.picture.hidden = !picture;
+          if (picture) card.picture.src = picture;
+          else card.picture.removeAttribute("src");
+        });
+      }
       patch("body", [message.deleted, message.text], () => {
         card.body.replaceChildren();
         if (message.deleted)
@@ -1147,29 +1215,38 @@ export const component = {
           }
       });
       patch("actions", [message.deleted, isOwner(message, person), Boolean(person), this.features], () => {
-        const focusLabel = card.actions.contains(focusedElement()) ? focusedElement().getAttribute("aria-label") : null;
+        const focused = focusedElement();
+        const focusLabel = card.actions.contains(focused) || card.secondary?.contains(focused)
+          ? focused.getAttribute("aria-label") : null;
         card.actions.replaceChildren();
+        const secondary = card.secondary || card.actions;
+        card.secondary?.replaceChildren();
+        if (card.more) card.more.hidden = true;
         card.reportButton = null;
         if (!person) return;
         if (message.deleted) {
           if (isOwner(message, person) && this.features.restore)
-            card.actions.append(createButton(this.labels.restore, "restore", "restore", "icon-button"));
+            card.actions.append(createButton(this.labels.restore, "restore", null, "text-action"));
         } else {
-          if (this.features.replies)
-            card.actions.append(createButton(this.labels.reply, "reply", "reply", "icon-button"));
           if (this.features.reactions)
             card.actions.append(createButton(this.labels.reaction, "reactions", "reaction", "icon-button"));
+          if (this.features.replies)
+            card.actions.append(createButton(this.labels.reply, "reply", null, "text-action"));
           if (isOwner(message, person) && this.features.edit)
-            card.actions.append(createButton(this.labels.edit, "edit", "edit", "icon-button"));
+            secondary.append(createButton(this.labels.edit, "edit", null, "text-action"));
           if (isOwner(message, person) && this.features.delete)
-            card.actions.append(createButton(this.labels.delete, "delete", "delete", "icon-button"));
+            secondary.append(createButton(this.labels.delete, "delete", null, "text-action"));
           if (this.features.reports) {
-            card.reportButton = createButton(this.labels.report, "report", "report", "icon-button");
-            card.actions.append(card.reportButton);
+            card.reportButton = createButton(this.labels.report, "report", null, "text-action");
+            secondary.append(card.reportButton);
           }
         }
+        if (card.more) {
+          card.more.hidden = !secondary.childElementCount;
+          if (card.more.hidden) card.more.open = false;
+        }
         if (focusLabel)
-          [...card.actions.children]
+          [...card.element.querySelectorAll("button")]
             .find((child) => child.getAttribute("aria-label") === focusLabel)
             ?.focus({ preventScroll: true });
       });
@@ -1184,6 +1261,7 @@ export const component = {
         attribute(card.reportButton, "data-action", action);
         assign(card.reportButton, "title", label);
         attribute(card.reportButton, "aria-label", label);
+        assign(card.reportButton, "textContent", label);
         card.reportButton.classList.toggle("flagged", ownReport);
       }
       if (changed.length)
@@ -1199,10 +1277,11 @@ export const component = {
     /** Order thread starters and their replies, then reconcile cards by full message key.
      * Readers browsing older entries retain their scroll anchor as cards are inserted or removed.
      */
-    const render = async (forceLatest = false) => {
+    const render = async (forceLatest = false, scrollAnchor = null) => {
       if (!list || destroyed) return;
       const version = ++renderVersion;
-      const followLatest = forceLatest || nearLatest(),
+      displayedPicture = viewerPicture();
+      const followLatest = !scrollAnchor && (forceLatest || nearLatest()),
         scroll = list.scrollTop,
         ordered = messages();
       if (this.newestFirst) ordered.reverse();
@@ -1219,13 +1298,13 @@ export const component = {
         }
       }
       const visible = roots.flatMap(root => [root, ...(threads.get(root.key[2]) || [])]);
+      if (count) assign(count, "textContent", `(${visible.filter(message => !message.deleted).length})`);
       const ids = new Set(visible.map((message) => keyOf(message.key)));
       const listTop = list.getBoundingClientRect().top;
-      const anchor =
-        !followLatest &&
+      const anchor = scrollAnchor || (!followLatest &&
         Array.from(list.children).find(
-          (element) => element !== empty && element.getBoundingClientRect().bottom > listTop,
-        );
+          (element) => element !== empty && !element.hidden && element.getBoundingClientRect().bottom > listTop,
+        ));
       const anchorTop = anchor && anchor.getBoundingClientRect().top;
       const changed = [],
         removed = [];
@@ -1240,18 +1319,22 @@ export const component = {
       let added = false;
       for (const message of visible) {
         const key = keyOf(message.key);
+        const root = threads.has(message.thread) && cards.get(keyOf(byId.get(message.thread).key));
+        const hidden = Boolean(root && root.repliesCollapsed && root.repliesToggle);
         let card = cards.get(key);
         if (!card) {
           card = this.views.message(this, message);
           attribute(card.element, "data-key", message.key[2]);
           bindView(card.element);
           card.signatures = {};
+          card.repliesCollapsed = this.repliesCollapsed;
           cards.set(key, card);
-          added = true;
+          if (!hidden) added = true;
         }
         if (card.element !== cursor) list.insertBefore(card.element, cursor);
         cursor = card.element.nextElementSibling;
-        if (await patchCard(card, message, byId.get(message.replyTo))) changed.push(card.element);
+        if (await patchCard(card, message, byId.get(message.replyTo), threads.get(message.key[2])?.length || 0, hidden))
+          changed.push(card.element);
         if (version !== renderVersion || destroyed) return;
       }
       assign(empty, "hidden", visible.length > 0);

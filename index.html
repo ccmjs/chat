@@ -13,7 +13,12 @@
       max-width: 121rem;
       margin-inline: auto;
     }
-    main > ccm-app { display: grid; min-width: 0; }
+    main > ccm-app {
+      display: grid;
+      min-width: 0;
+      --chat-history-max-height: none;
+      --chat-history-overflow: visible;
+    }
   </style>
   <script src="./libs/framework/ccm-29.1.0.min.js"></script>
 </head>

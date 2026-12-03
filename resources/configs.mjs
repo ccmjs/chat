@@ -45,4 +45,5 @@ export const comments = {
   labels: ["ccm.load", "././resources/content.mjs#commentLabels.en"],
   css: ["ccm.load", ["././resources/styles.css", "././resources/comments.css"]],
   sendOnEnter: false,
+  composerFirst: true,
 };

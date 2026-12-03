@@ -115,7 +115,7 @@ post or task its own ID, such as `post_42` or `task_17`. IDs start with a lowerc
 ASCII letter and contain up to 32 lowercase letters, digits or underscores in total.
 Loading the preset without overrides opens the example discussion `post_1`.
 
-Comments appear oldest first in a list that grows with the page. Add
+The comment box sits above the discussion. Comments appear oldest first in a list that grows with the page. Add
 `"newestFirst": true` to the embed configuration to show new comments at the top. Enter inserts
 a line break and **Post comment** submits the draft. The preset shares the demo's
 server and sign-in configuration. Its default read access is public. For restricted
@@ -125,13 +125,24 @@ comment section, `#labels.de` for User and `de-DE` for `locale`.
 
 ### Replies in chat and comments
 
-Select **Reply** on a message, write in the composer and choose **Send reply**.
+Select the reply count below a thread starter to hide or show all its replies, even while signed out.
+Each thread starts expanded by default. Incoming replies update the count and respect the reader's
+choice. Posting your own reply opens its thread so you can see it.
+
+Each heading includes the number of visible, undeleted messages and replies.
+Your own messages and replies show the current profile picture from your signed-in User session,
+including on older posts. Other readers see your initial. The chat stores only the author's
+realm, account key and display name. Changing or removing your picture updates your view.
+Under each entry, readers can inspect existing reactions. Signed-in participants
+can react or reply there and use **More actions** to report an entry or manage their own.
+
+Select **Reply** below a message to open the composer at that message, then choose **Send reply**.
 The composer names the recipient. **Cancel reply** lets you use your draft as a
 new top-level message. Replies appear directly below the thread starter with
 one level of indentation. If Alice posts a question, Bob replies and Carol
 replies to Bob, both replies appear at the same level. Bob's direct reply appears
-without a preview of Alice's question. Carol's reply names Bob
-and quotes a short excerpt from the specific message she answered. Select the
+without a preview of Alice's question. Carol's reply quotes a single line from
+Bob's answer, with an ellipsis if the excerpt is too long to fit. Select the
 excerpt to scroll to that message and give it keyboard focus. Signed-out readers
 can also use the preview. It reflects edits, shows a deletion notice while the
 target is deleted, and shows the text again after restoration. If the target is
@@ -545,8 +556,8 @@ he restores it. Both replies appear one level below Alice's message throughout.
 | Bob’s reply to Alice | This message was deleted. | Which entrance should we use? |
 | Carol’s reply to Bob | Use the entrance facing the park. | Use the entrance facing the park. |
 
-Carol's preview keeps the label “Reply to Bob.” At 09:25 it shows the deletion
-notice. At 09:27 it shows “Which entrance should we use?” again. Selecting
+At 09:25 Carol's preview shows the deletion notice. At 09:27 it shows
+“Which entrance should we use?” again. Selecting
 either version takes the reader to Bob's reply. Her `replyTo` identifies Bob's
 record, which keeps its key and author through deletion (revision 2) and restoration (revision 3). Her
 `thread` still identifies Alice's message. Carol's own record stays at revision 1
@@ -622,6 +633,7 @@ labels use their English defaults. The full defaults are in [ccm.chat.mjs](ccm.c
 | `title`, `subtitle`, `labels` | Headings, interface text, accessible names and error messages |
 | `locale`, `dateFormat` | Locale and timestamp formatting options |
 | `maxLength`, `sendOnEnter` | Maximum message length and whether Enter sends. Shift+Enter inserts a line break. |
+| `composerFirst` | Place the top-level composer above the history. Defaults to `false` in chat and `true` in the comments preset. |
 | `replyPreviewLength` | Maximum number of Unicode code points in a reply excerpt before the ellipsis. Defaults to `96`. |
 | `features` | Enable or disable `replies`, `edit`, `delete`, `restore`, `reactions` and `reports` individually |
 | `emojis` | Reaction palette loaded from `resources/content.mjs#emojis`. Supply an array to replace it. Existing reactions remain visible when the list changes. |
@@ -629,6 +641,7 @@ labels use their English defaults. The full defaults are in [ccm.chat.mjs](ccm.c
 | `refreshInterval`, `refreshDelay` | Periodic refresh interval and delay for batching live notifications, in milliseconds |
 | `conflictRetries` | Maximum number of write attempts for concurrent changes to reactions or reports |
 | `newestFirst` | Display new entries at the top in chat or comments. Defaults to `false`. |
+| `repliesCollapsed` | Initially hide replies beneath each thread starter. Defaults to `false`. |
 | `scrollThreshold` | Distance in pixels from the latest end of the history at which the chat follows new entries |
 | `icons` | Default icons from `resources/content.mjs#icons`. Override individual icons with trusted SVG. |
 | `ui` | Bundled `ccm-ui` library for HTML templates, loaded through `ccm.load` |
